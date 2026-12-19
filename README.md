@@ -23,9 +23,14 @@ With Homebrew:
 
 ```sh
 brew tap jaimebuildsthings/shortstack https://github.com/jaimebuildsthings/shortstack
+brew trust jaimebuildsthings/shortstack
 brew install --HEAD shortstack
 shortstack apply
 ```
+
+`brew trust` is needed because Homebrew only loads formulas from its own taps unless you
+say that you trust the tap. Older versions of Homebrew do not have the command: leave
+that line out there.
 
 Homebrew only fetches the source and adds the `shortstack` command. `shortstack apply`
 builds the apps on your Mac, starts them and applies your shortcuts. Run it again after
