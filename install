@@ -131,7 +131,7 @@ set_menu_keys() {
 if [[ ! -e "${CONFIG}" ]]; then
   mkdir -p "$(dirname "${CONFIG}")"
   cp "${BASE}/shortcuts.example" "${CONFIG}"
-  echo "shortstack: created ${CONFIG} from the example. Edit it and run ./install again."
+  echo "shortstack: created ${CONFIG} from the example. Edit it and run \"shortstack install\" again."
 fi
 
 if up_to_date "Shortstack" "${BASE}/src/windows.swift"; then

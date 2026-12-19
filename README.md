@@ -19,6 +19,19 @@ Tested on macOS 27.3 only.
 
 You need the Command Line Tools (`xcode-select --install`).
 
+With Homebrew:
+
+```sh
+brew tap jaimebuildsthings/shortstack https://github.com/jaimebuildsthings/shortstack
+brew install --HEAD shortstack
+shortstack install
+```
+
+Homebrew only fetches the source and adds the `shortstack` command. `shortstack install`
+builds the apps on your Mac and starts them.
+
+Or from a clone, where `./install` and `./uninstall` do the same as the command:
+
 ```sh
 git clone https://github.com/jaimebuildsthings/shortstack.git
 cd shortstack
@@ -26,7 +39,7 @@ cd shortstack
 ```
 
 The first run creates `~/.config/shortstack/shortcuts` from `shortcuts.example`. Edit it
-and run `./install` again. Run it after every change of that file.
+and run `shortstack install` again. Run it after every change of that file.
 
 macOS will tell you that "Shortstack Daemon" can run in the background. That is the
 app that listens for your keys.
@@ -122,9 +135,11 @@ Things to know:
 ## Uninstall
 
 ```sh
-./uninstall
+shortstack uninstall
+brew uninstall shortstack
 ```
 
+In that order: the first removes the apps and their permissions, the second the command.
 It keeps `~/.config/shortstack`. Keys of menu items stay until you remove them in System
 Settings > Keyboard > Keyboard Shortcuts > App Shortcuts.
 
