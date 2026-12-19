@@ -8,10 +8,6 @@ name: Lint commits
 on:
   pull_request_target:
     types: [opened, edited, reopened, synchronize]
-  # Stays for one more pull request: the one that takes it away has no
-  # pull_request_target on main to run for it until this one is merged.
-  pull_request:
-    types: [opened, edited, reopened, synchronize]
 
 permissions:
   contents: read
