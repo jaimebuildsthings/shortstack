@@ -161,7 +161,8 @@ the commits since the last release: `fix` and `perf` raise the patch number, `fe
 minor one, and a breaking change (`!` before the colon) the major one, or the minor one
 before 1.0. If any of them is there, it tags the release and updates the formula in
 [homebrew-shortstack](https://github.com/jaimebuildsthings/homebrew-shortstack). The
-formula is written from `.github/formula/shortstack.rb`.
+formula is written from `.github/formula/shortstack.rb`. The last release is the one
+that the formula in the tap installs: a tag alone does not make a release.
 
 ## License
 
