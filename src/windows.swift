@@ -43,6 +43,25 @@ func setSize(_ window: AXUIElement, _ size: CGSize) -> AXError {
     window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
 }
 
+/// Moves and resizes a window. Returns whether it moved, and what happened, for the
+/// log.
+func place(_ window: AXUIElement, _ target: CGRect) -> (moved: Bool, note: String) {
+  // An app fits a new size to the display around the place where the window still
+  // is, and can then keep it too large for the new place. So: the size, the
+  // position, and the size again.
+  _ = setSize(window, target.size)
+  let moved = setPosition(window, target.origin)
+  let resized = setSize(window, target.size)
+  var note = "move \(moved.rawValue), resize \(resized.rawValue)"
+  if let now = frame(of: window), !near(now, target) {
+    func text(_ rect: CGRect) -> String {
+      "\(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height))"
+    }
+    note += ", is at \(text(now)), not \(text(target))"
+  }
+  return (moved == .success, note)
+}
+
 /// Apps with a window on screen, the one at the back first
 func visibleApps() -> [NSRunningApplication] {
   let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
@@ -149,14 +168,14 @@ func cascade() -> Int {
       let area = areas[display]
       let shift = CGFloat(placed[display] % (steps[display] + 1)) * offsetStep
       let inset = CGFloat(steps[display]) * offsetStep
-      let moved = setPosition(window, CGPoint(x: area.minX + shift, y: area.minY + shift))
-      let resized = setSize(
-        window, CGSize(width: area.width - inset, height: area.height - inset))
+      let (moved, note) = place(
+        window,
+        CGRect(
+          x: area.minX + shift, y: area.minY + shift, width: area.width - inset,
+          height: area.height - inset))
       let raised = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-      report.append(
-        "display \(display + 1): move \(moved.rawValue), resize \(resized.rawValue), "
-          + "raise \(raised.rawValue)")
-      if moved == .success { placed[display] += 1 }
+      report.append("display \(display + 1): \(note), raise \(raised.rawValue)")
+      if moved { placed[display] += 1 }
     }
   }
   return placed.reduce(0, +)
@@ -239,9 +258,8 @@ func fill() -> Bool {
     target = areas[displayIndex(of: window, in: areas)]
     report.append("fill: window \(number.map(String.init) ?? "without a number")")
   }
-  let moved = setPosition(window, target.origin)
-  let resized = setSize(window, target.size)
-  report.append("move \(moved.rawValue), resize \(resized.rawValue)")
+  let (moved, note) = place(window, target)
+  report.append(note)
 
   // An app can keep its window smaller than asked: remember what it became
   if let number, target != filled[number]?.before, let after = frame(of: window),
@@ -252,7 +270,7 @@ func fill() -> Bool {
   try? FileManager.default.createDirectory(
     at: filledFile.deletingLastPathComponent(), withIntermediateDirectories: true)
   try? JSONEncoder().encode(filled).write(to: filledFile, options: .atomic)
-  return moved == .success && resized == .success
+  return moved
 }
 
 /// The display on that side of this one. "next" is the one after it, and the first
@@ -304,16 +322,9 @@ func moveToDisplay(_ side: String) -> Bool {
   let origin = CGPoint(
     x: to.minX + (frame.minX - from.minX) * x, y: to.minY + (frame.minY - from.minY) * y)
   let size = CGSize(width: min(frame.width * x, to.width), height: min(frame.height * y, to.height))
-  let moved = setPosition(window, origin)
-  let resized = setSize(window, size)
-  // An app can refuse a size that does not fit the display the window was on, so
-  // the size is set once the window is on the new one, and the position again
-  // in case the old size pushed it off
-  let placed = setPosition(window, origin)
-  report.append(
-    "display \(side): from \(index + 1) to \(target + 1), move \(moved.rawValue), "
-      + "resize \(resized.rawValue), move \(placed.rawValue)")
-  return moved == .success
+  let (moved, note) = place(window, CGRect(origin: origin, size: size))
+  report.append("display \(side): from \(index + 1) to \(target + 1), \(note)")
+  return moved
 }
 
 /// Puts the app in front. Returns how, for the log.
