@@ -18,6 +18,9 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # The deploy key is a secret of this environment, which only main may use.
+    # A workflow that someone pushes on another branch cannot read it.
+    environment: release
     steps:
       - name: Release
         env:

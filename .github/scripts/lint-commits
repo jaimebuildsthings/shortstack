@@ -13,12 +13,13 @@ PATTERN='^(feat|fix|perf|docs|chore|ci|refactor|test|build|style|revert)(\([a-z0
 subject_ok() { [[ "$1" =~ ${PATTERN} ]]; }
 
 main() {
-  local subject failed=0
+  local subject failed=0 count=0
   if ! subject_ok "${PR_TITLE:?}"; then
     echo "title: ${PR_TITLE}"
     failed=1
   fi
   while IFS= read -r subject; do
+    count=$((count + 1))
     [[ -z "${subject}" || "${subject}" == Merge\ * ]] && continue
     if ! subject_ok "${subject}"; then
       echo "commit: ${subject}"
@@ -27,6 +28,12 @@ main() {
   done < <(gh api "repos/${GITHUB_REPOSITORY:?}/pulls/${PR_NUMBER:?}/commits" --paginate \
     --jq '.[].commit.message | split("\n")[0]')
 
+  # GitHub lists no more than 250 commits of a pull request, and does not say
+  # when it left some out
+  if ((count >= 250)); then
+    echo "This pull request has 250 commits or more, and only the first 250 can be checked."
+    return 1
+  fi
   if ((failed)); then
     echo
     echo "These need the form 'type: summary'. Types: feat, fix, perf, docs, chore, ci,"
