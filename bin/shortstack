@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# The shortstack command. Runs the install and uninstall scripts that are kept next
+# to it, so that they need no path: Homebrew puts this file on the PATH.
+
+set -euo pipefail
+
+# Follow the links to this file, such as the one that Homebrew makes
+self="$0"
+while [[ -L "${self}" ]]; do
+  target="$(readlink "${self}")"
+  [[ "${target}" == /* ]] || target="$(dirname "${self}")/${target}"
+  self="${target}"
+done
+BASE="$(cd "$(dirname "${self}")/.." && pwd)"
+
+usage() {
+  cat <<USAGE
+usage: shortstack <command>
+
+  apply   build the apps, start them and apply ~/.config/shortstack/shortcuts.
+          Run it after changing the shortcuts, and after "brew upgrade".
+  remove  remove the apps and their permissions. Keeps your shortcuts.
+  help    show this
+USAGE
+}
+
+case "${1:-}" in
+  apply) exec "${BASE}/install" ;;
+  remove) exec "${BASE}/uninstall" ;;
+  help | -h | --help) usage ;;
+  *)
+    usage >&2
+    exit 1
+    ;;
+esac
