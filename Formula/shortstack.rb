@@ -5,7 +5,7 @@ class Shortstack < Formula
   desc "Keyboard shortcuts and window management, built from source on your Mac"
   homepage "https://github.com/jaimebuildsthings/shortstack"
   # The release workflow changes this tag (see .github/scripts/release)
-  url "https://github.com/jaimebuildsthings/shortstack.git", tag: "v0.1.0"
+  url "https://github.com/jaimebuildsthings/shortstack.git", tag: "v0.2.0"
   license "MIT"
   head "https://github.com/jaimebuildsthings/shortstack.git", branch: "main"
 
