@@ -9,8 +9,8 @@
 # - Menu items in the shortcuts file get their keys.
 #
 # Run it again after changing the shortcuts file or updating shortstack. An app is
-# rebuilt only when its source changes, because macOS takes a rebuilt app for a new
-# one, and asks for its permission again.
+# rebuilt only when its source or its icon changes, because macOS takes a rebuilt
+# app for a new one, and asks for its permission again.
 
 set -euo pipefail
 
@@ -27,15 +27,19 @@ fi
 BASE="$(cd "$(dirname "$0")" && pwd)"
 APPS="${HOME:?}/Applications"
 CONFIG="${HOME}/.config/shortstack/shortcuts"
+# Drawn by assets/icon.swift
+ICON="${BASE}/assets/Shortstack.icns"
 AGENT_LABEL=shortstack.daemon
 AGENT="${HOME}/Library/LaunchAgents/${AGENT_LABEL}.plist"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/shortstack.XXXXXX")"
 trap 'rm -rf "${WORK:?}"' EXIT
 
 # up_to_date NAME SOURCE: whether the installed app was built from this source
+# and has this icon
 up_to_date() {
   local app="${APPS}/$1.app"
   cmp -s "$2" "${app}/Contents/Resources/$(basename "$2")" &&
+    cmp -s "${ICON}" "${app}/Contents/Resources/$(basename "${ICON}")" &&
     [[ "$(codesign -dv "${app}" 2>&1)" == *flags=*runtime* ]]
 }
 
@@ -51,12 +55,14 @@ build() {
   swiftc -O -module-cache-path "${WORK}/cache" -o "${new}/Contents/MacOS/${name}" "${source}"
   # Kept to tell when the source has changed
   cp "${source}" "${new}/Contents/Resources/"
+  cp "${ICON}" "${new}/Contents/Resources/"
 
   plutil -create xml1 "${plist}"
   plutil -insert CFBundlePackageType -string APPL "${plist}"
   plutil -insert CFBundleName -string "${name}" "${plist}"
   plutil -insert CFBundleExecutable -string "${name}" "${plist}"
   plutil -insert CFBundleIdentifier -string "${identifier}" "${plist}"
+  plutil -insert CFBundleIconFile -string "$(basename "${ICON}" .icns)" "${plist}"
   # No Dock icon, so that the app in use keeps the focus
   plutil -insert LSUIElement -bool true "${plist}"
   # The hardened runtime stops other programs from loading their code into the
