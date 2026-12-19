@@ -17,16 +17,16 @@ usage() {
   cat <<USAGE
 usage: shortstack <command>
 
-  install    build the apps, start them and apply ~/.config/shortstack/shortcuts.
-             Run it again after changing the shortcuts or updating shortstack.
-  uninstall  remove the apps and their permissions. Keeps your shortcuts.
-  help       show this
+  apply   build the apps, start them and apply ~/.config/shortstack/shortcuts.
+          Run it after changing the shortcuts, and after "brew upgrade".
+  remove  remove the apps and their permissions. Keeps your shortcuts.
+  help    show this
 USAGE
 }
 
 case "${1:-}" in
-  install) exec "${BASE}/install" ;;
-  uninstall) exec "${BASE}/uninstall" ;;
+  apply) exec "${BASE}/install" ;;
+  remove) exec "${BASE}/uninstall" ;;
   help | -h | --help) usage ;;
   *)
     usage >&2

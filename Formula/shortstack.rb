@@ -1,5 +1,5 @@
 # Installs the source of shortstack and its command. The apps are built by
-# "shortstack install", on the Mac of the user and outside of Homebrew: a formula
+# "shortstack apply", on the Mac of the user and outside of Homebrew: a formula
 # may not write to ~/Applications, start a login item or set keyboard shortcuts.
 class Shortstack < Formula
   desc "Keyboard shortcuts and window management, built from source on your Mac"
@@ -17,13 +17,13 @@ class Shortstack < Formula
   def caveats
     <<~EOS
       To build the apps and start them, run:
-        shortstack install
+        shortstack apply
       Run it again after you change ~/.config/shortstack/shortcuts, and after an
       upgrade. If an upgrade changed the app that moves windows, macOS asks for
       its permission again.
 
       Before "brew uninstall shortstack", run:
-        shortstack uninstall
+        shortstack remove
     EOS
   end
 

@@ -24,13 +24,15 @@ With Homebrew:
 ```sh
 brew tap jaimebuildsthings/shortstack https://github.com/jaimebuildsthings/shortstack
 brew install --HEAD shortstack
-shortstack install
+shortstack apply
 ```
 
-Homebrew only fetches the source and adds the `shortstack` command. `shortstack install`
-builds the apps on your Mac and starts them.
+Homebrew only fetches the source and adds the `shortstack` command. `shortstack apply`
+builds the apps on your Mac, starts them and applies your shortcuts. Run it again after
+`brew upgrade`.
 
-Or from a clone, where `./install` and `./uninstall` do the same as the command:
+Or from a clone, where `./install` does the same as `shortstack apply`, and `./uninstall`
+the same as `shortstack remove`:
 
 ```sh
 git clone https://github.com/jaimebuildsthings/shortstack.git
@@ -39,7 +41,7 @@ cd shortstack
 ```
 
 The first run creates `~/.config/shortstack/shortcuts` from `shortcuts.example`. Edit it
-and run `shortstack install` again. Run it after every change of that file.
+and run `shortstack apply` again. Run it after every change of that file.
 
 macOS will tell you that "Shortstack Daemon" can run in the background. That is the
 app that listens for your keys.
@@ -135,7 +137,7 @@ Things to know:
 ## Uninstall
 
 ```sh
-shortstack uninstall
+shortstack remove
 brew uninstall shortstack
 ```
 
