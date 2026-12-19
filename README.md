@@ -24,7 +24,7 @@ With Homebrew:
 ```sh
 brew tap jaimebuildsthings/shortstack https://github.com/jaimebuildsthings/shortstack
 brew trust jaimebuildsthings/shortstack
-brew install --HEAD shortstack
+brew install shortstack
 shortstack apply
 ```
 
@@ -34,7 +34,8 @@ that line out there.
 
 Homebrew only fetches the source and adds the `shortstack` command. `shortstack apply`
 builds the apps on your Mac, starts them and applies your shortcuts. Run it again after
-`brew upgrade`.
+`brew upgrade`. For the code on `main` instead of the last release, use
+`brew install --HEAD shortstack`.
 
 Or from a clone, where `./install` does the same as `shortstack apply`, and `./uninstall`
 the same as `shortstack remove`:
