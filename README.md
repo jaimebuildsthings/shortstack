@@ -20,7 +20,7 @@ Tested on macOS 27.3 only.
 You need the Command Line Tools (`xcode-select --install`).
 
 ```sh
-git clone <this repository>
+git clone https://github.com/jaimebuildsthings/shortstack.git
 cd shortstack
 ./install
 ```
