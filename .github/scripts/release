@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Runs on every push to main and does one of two things.
+#
+# 1. The formula names a version that has no tag yet: a release pull request
+#    was just merged. Tags this commit and publishes the release.
+# 2. Otherwise it reads the commits since the last tag and picks the next
+#    version: a breaking change bumps the major number (the minor one before
+#    1.0), "feat" the minor one, "fix" and "perf" the patch one. It then opens
+#    the release pull request, or updates the open one, with the new version in
+#    the formula. Other commit types alone do not make a release.
+#
+# Merging the release pull request is what releases, so that stays a decision
+# of a person.
+#
+# Needs GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF_NAME and a gh that is signed
+# in and may write contents and pull requests.
+
+set -euo pipefail
+
+FORMULA="Formula/shortstack.rb"
+BRANCH="release/next"
+BREAKING='^(BREAKING |[a-z]+(\([^)]*\))?!: )'
+FEATURE='^feat(\([^)]*\))?: '
+FIX='^(fix|perf)(\([^)]*\))?: '
+
+# Reads one commit subject per line and prints major, minor, patch or none.
+bump_of() {
+  local line bump=none
+  while IFS= read -r line; do
+    if [[ "${line}" =~ ${BREAKING} ]]; then
+      bump=major
+    elif [[ "${line}" =~ ${FEATURE} ]]; then
+      if [[ "${bump}" != major ]]; then bump=minor; fi
+    elif [[ "${line}" =~ ${FIX} ]]; then
+      if [[ "${bump}" == none ]]; then bump=patch; fi
+    fi
+  done
+  echo "${bump}"
+}
+
+# next_version 0.1.0 minor -> 0.2.0
+next_version() {
+  local major minor patch
+  IFS=. read -r major minor patch <<<"$1"
+  case "$2" in
+    major)
+      if ((major == 0)); then
+        minor=$((minor + 1))
+      else
+        major=$((major + 1))
+        minor=0
+      fi
+      patch=0
+      ;;
+    minor)
+      minor=$((minor + 1))
+      patch=0
+      ;;
+    patch) patch=$((patch + 1)) ;;
+    *) return 1 ;;
+  esac
+  echo "${major}.${minor}.${patch}"
+}
+
+version_in() { sed -nE 's/.*tag: *"v([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' <<<"$1" | head -n 1; }
+
+with_version() { sed -E "s/(tag: *\")v[0-9]+\.[0-9]+\.[0-9]+\"/\1v$2\"/" <<<"$1"; }
+
+main() {
+  local api="repos/${GITHUB_REPOSITORY:?}" sha="${GITHUB_SHA:?}"
+  local formula current commits bump next tree commit body number
+
+  formula="$(gh api "${api}/contents/${FORMULA}?ref=${sha}" -H "Accept: application/vnd.github.raw")"
+  current="$(version_in "${formula}")"
+  if [[ -z "${current}" ]]; then
+    echo "release: no version tag in ${FORMULA}" >&2
+    return 1
+  fi
+
+  if ! gh api "${api}/git/ref/tags/v${current}" >/dev/null 2>&1; then
+    gh release create "v${current}" --repo "${GITHUB_REPOSITORY}" --target "${sha}" \
+      --title "v${current}" --generate-notes
+    echo "release: published v${current}"
+    return
+  fi
+
+  # A subject line per commit, marked when the body announces a breaking change
+  commits="$(gh api "${api}/compare/v${current}...${sha}" --jq '.commits[].commit.message
+    | (if test("(^|\n)BREAKING[ -]CHANGE: ") then "BREAKING " else "" end) + split("\n")[0]')"
+  bump="$(bump_of <<<"${commits}")"
+  if [[ "${bump}" == none ]]; then
+    echo "release: nothing to release since v${current}"
+    return
+  fi
+  next="$(next_version "${current}" "${bump}")"
+
+  # One commit on top of this one, made through the API so that no checkout or
+  # push is needed. The branch is moved to it in one step: a branch that is
+  # level with main for a moment would close the open pull request.
+  tree="$(gh api "${api}/git/commits/${sha}" --jq .tree.sha)"
+  tree="$(jq -n --arg base "${tree}" --arg path "${FORMULA}" \
+    --arg content "$(with_version "${formula}" "${next}")"$'\n' \
+    '{base_tree: $base, tree: [{path: $path, mode: "100644", type: "blob", content: $content}]}' |
+    gh api -X POST "${api}/git/trees" --input - --jq .sha)"
+  commit="$(jq -n --arg message "chore: release ${next}" --arg tree "${tree}" --arg parent "${sha}" \
+    '{message: $message, tree: $tree, parents: [$parent]}' |
+    gh api -X POST "${api}/git/commits" --input - --jq .sha)"
+  if gh api "${api}/git/ref/heads/${BRANCH}" >/dev/null 2>&1; then
+    gh api -X PATCH "${api}/git/refs/heads/${BRANCH}" -f sha="${commit}" -F force=true >/dev/null
+  else
+    gh api -X POST "${api}/git/refs" -f ref="refs/heads/${BRANCH}" -f sha="${commit}" >/dev/null
+  fi
+
+  body="$(printf 'Merging this releases v%s.\n\nChanges since v%s:\n\n%s\n' \
+    "${next}" "${current}" "$(sed 's/^/- /' <<<"${commits}")")"
+  number="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${BRANCH}" --state open \
+    --json number --jq '.[0].number // empty')"
+  if [[ -n "${number}" ]]; then
+    gh pr edit "${number}" --repo "${GITHUB_REPOSITORY}" --title "chore: release ${next}" --body "${body}"
+  else
+    gh pr create --repo "${GITHUB_REPOSITORY}" --base "${GITHUB_REF_NAME:?}" --head "${BRANCH}" \
+      --title "chore: release ${next}" --body "${body}"
+  fi
+  echo "release: pull request for v${next} is ready"
+}
+
+[[ "${BASH_SOURCE[0]}" != "$0" ]] || main "$@"

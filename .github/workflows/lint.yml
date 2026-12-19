@@ -1,0 +1,25 @@
+# Checks that the title and commits of a pull request follow Conventional
+# Commits. See .github/scripts/lint-commits.
+name: Lint commits
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lint the title and the commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/contents/.github/scripts/lint-commits?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "${RUNNER_TEMP}/lint-commits"
+          bash "${RUNNER_TEMP}/lint-commits"

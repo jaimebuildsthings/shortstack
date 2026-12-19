@@ -151,6 +151,15 @@ In that order: the first removes the apps and their permissions, the second the 
 It keeps `~/.config/shortstack`. Keys of menu items stay until you remove them in System
 Settings > Keyboard > Keyboard Shortcuts > App Shortcuts.
 
+## Releases
+
+Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org),
+and a check on each pull request enforces it. After a merge to `main`, a workflow reads
+the commits since the last release and opens a pull request named `chore: release X.Y.Z`:
+`fix` and `perf` raise the patch number, `feat` the minor one, and a breaking change
+(`!` before the colon) the major one, or the minor one before 1.0. Merging that pull
+request tags the release.
+
 ## License
 
 MIT. See `LICENSE`.
