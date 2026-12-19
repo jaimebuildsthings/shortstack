@@ -1,11 +1,15 @@
+# This file is written by the release workflow of jaimebuildsthings/shortstack
+# from .github/formula/shortstack.rb there. Change it there, not in the tap.
+#
 # Installs the source of shortstack and its command. The apps are built by
 # "shortstack apply", on the Mac of the user and outside of Homebrew: a formula
 # may not write to ~/Applications, start a login item or set keyboard shortcuts.
 class Shortstack < Formula
   desc "Keyboard shortcuts and window management, built from source on your Mac"
   homepage "https://github.com/jaimebuildsthings/shortstack"
-  # The release workflow changes this tag (see .github/scripts/release)
-  url "https://github.com/jaimebuildsthings/shortstack.git", tag: "v0.2.0"
+  url "https://github.com/jaimebuildsthings/shortstack.git",
+      tag:      "{{tag}}",
+      revision: "{{revision}}"
   license "MIT"
   head "https://github.com/jaimebuildsthings/shortstack.git", branch: "main"
 

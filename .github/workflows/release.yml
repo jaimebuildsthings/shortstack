@@ -1,17 +1,16 @@
-# Tags a merged release, or opens the pull request for the next one.
-# See .github/scripts/release. No third-party actions: only gh, which the
-# runner already has.
+# Tags a release when the merged commits call for one, and updates the formula
+# in the tap. See .github/scripts/release. No third-party actions: only gh and
+# git, which the runner already has.
 name: Release
 
 on:
   push:
     branches: [main]
+  # To update the tap again by hand after a run that failed
+  workflow_dispatch:
 
 permissions:
   contents: write
-  pull-requests: write
-  # For the "lint" status on the release commit (see the script)
-  statuses: write
 
 concurrency:
   group: release
@@ -19,10 +18,15 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # The deploy key is a secret of this environment, which only main may use.
+    # A workflow that someone pushes on another branch cannot read it.
+    environment: release
     steps:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          # Write access to jaimebuildsthings/homebrew-shortstack and nothing else
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/contents/.github/scripts/release?ref=${GITHUB_SHA}" \
             -H "Accept: application/vnd.github.raw" > "${RUNNER_TEMP}/release"

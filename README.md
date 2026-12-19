@@ -24,7 +24,7 @@ You need the Command Line Tools (`xcode-select --install`).
 With Homebrew:
 
 ```sh
-brew tap jaimebuildsthings/shortstack https://github.com/jaimebuildsthings/shortstack
+brew tap jaimebuildsthings/shortstack
 brew trust jaimebuildsthings/shortstack
 brew install shortstack
 shortstack apply
@@ -157,10 +157,11 @@ Settings > Keyboard > Keyboard Shortcuts > App Shortcuts.
 
 Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org),
 and a check on each pull request enforces it. After a merge to `main`, a workflow reads
-the commits since the last release and opens a pull request named `chore: release X.Y.Z`:
-`fix` and `perf` raise the patch number, `feat` the minor one, and a breaking change
-(`!` before the colon) the major one, or the minor one before 1.0. Merging that pull
-request tags the release.
+the commits since the last release: `fix` and `perf` raise the patch number, `feat` the
+minor one, and a breaking change (`!` before the colon) the major one, or the minor one
+before 1.0. If any of them is there, it tags the release and updates the formula in
+[homebrew-shortstack](https://github.com/jaimebuildsthings/homebrew-shortstack). The
+formula is written from `.github/formula/shortstack.rb`.
 
 ## License
 
