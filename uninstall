@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Removes what ./install put on this Mac. Keeps ~/.config/shortstack.
+
+set -euo pipefail
+
+launchctl bootout "gui/$(id -u)/shortstack.daemon" 2>/dev/null || true
+rm -f "${HOME:?}/Library/LaunchAgents/shortstack.daemon.plist"
+# Takes back the permissions. Before the apps are removed: macOS cannot find the
+# records of an app that is gone, and they then keep System Settings from listing
+# an app that is installed later.
+tccutil reset All shortstack.windows >/dev/null 2>&1 || true
+tccutil reset All shortstack.daemon >/dev/null 2>&1 || true
+rm -rf "${HOME:?}/Applications/Shortstack Daemon.app" "${HOME:?}/Applications/Shortstack.app"
+rm -f "${HOME:?}/Library/Logs/Shortstack Daemon.log" "${HOME:?}/Library/Logs/Shortstack.log"
+rm -rf "${HOME:?}/Library/Caches/shortstack"
+
+echo "shortstack: removed. Your shortcuts are still in ~/.config/shortstack."
+echo "shortstack: keys of menu items stay until you remove them in System Settings >"
+echo "  Keyboard > Keyboard Shortcuts > App Shortcuts."

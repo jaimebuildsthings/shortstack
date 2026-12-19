@@ -1,0 +1,44 @@
+# Keyboard shortcuts of shortstack. Run ./install again after a change.
+#
+# keys | action
+#
+# Keys: ^ control, ~ option, @ command, $ shift, then a letter, a digit,
+# "return", "space", "left", "right", "up" or "down".
+#
+# Actions:
+#   com.apple.Safari     open the app with this bundle identifier, or switch to it
+#   ~/Applications/X.app the same, for an app by its path
+#   cascade              cascade the windows of each display
+#   fill                 make the window in use as large as its display allows,
+#                        or put it back where it was
+#   display left         move the window in use to the display on the left. Also
+#                        "display right", "display up" and "display down"
+#   next display         move it to the next display, whichever side that is on
+#   window 2             bring the second window of the cascade on the display in
+#                        use to the front, counted from the one at the top left
+#   menu Zoom            give this menu item the keys, in every app that has it
+#
+# To find a bundle identifier: osascript -e 'id of app "Safari"'
+
+^~s | com.apple.Safari
+^~t | com.apple.Terminal
+
+^~c | cascade
+^~1 | window 1
+^~2 | window 2
+^~3 | window 3
+^~4 | window 4
+^~5 | window 5
+^~6 | window 6
+^~7 | window 7
+^~8 | window 8
+^~9 | window 9
+
+^~return | fill
+^~left | display left
+^~right | display right
+^~up | display up
+^~down | display down
+
+# A key for a menu item, here Window > Zoom
+# ^~m | menu Zoom

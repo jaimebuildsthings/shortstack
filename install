@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Builds and installs shortstack, using only tools that come with macOS and its
+# Command Line Tools:
+#
+# - Shortstack Daemon.app listens for the keys in ~/.config/shortstack/shortcuts. It runs
+#   in the background from login on, and needs no permission.
+# - Shortstack.app cascades windows. macOS asks for permission to control
+#   other apps the first time it is used.
+# - Menu items in the shortcuts file get their keys.
+#
+# Run it again after changing the shortcuts file or updating shortstack. An app is
+# rebuilt only when its source changes, because macOS takes a rebuilt app for a new
+# one, and asks for its permission again.
+
+set -euo pipefail
+
+if [[ "$(uname)" != Darwin ]]; then
+  echo "shortstack: only for macOS" >&2
+  exit 1
+fi
+# Not "command -v swiftc": macOS has a placeholder of that name without them
+if ! xcode-select -p >/dev/null 2>&1; then
+  echo "shortstack: needs the Command Line Tools. Install them with: xcode-select --install" >&2
+  exit 1
+fi
+
+BASE="$(cd "$(dirname "$0")" && pwd)"
+APPS="${HOME:?}/Applications"
+CONFIG="${HOME}/.config/shortstack/shortcuts"
+AGENT_LABEL=shortstack.daemon
+AGENT="${HOME}/Library/LaunchAgents/${AGENT_LABEL}.plist"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/shortstack.XXXXXX")"
+trap 'rm -rf "${WORK:?}"' EXIT
+
+# up_to_date NAME SOURCE: whether the installed app was built from this source
+up_to_date() {
+  local app="${APPS}/$1.app"
+  cmp -s "$2" "${app}/Contents/Resources/$(basename "$2")" &&
+    [[ "$(codesign -dv "${app}" 2>&1)" == *flags=*runtime* ]]
+}
+
+# build NAME IDENTIFIER SOURCE: builds the app in the work folder
+build() {
+  local name="$1" identifier="$2" source="$3"
+  local new="${WORK}/${name}.app"
+  local plist="${new}/Contents/Info.plist"
+
+  mkdir -p "${new}/Contents/MacOS" "${new}/Contents/Resources"
+  # The binary has the name of the app, because macOS shows it when it reports an
+  # app that runs in the background
+  swiftc -O -module-cache-path "${WORK}/cache" -o "${new}/Contents/MacOS/${name}" "${source}"
+  # Kept to tell when the source has changed
+  cp "${source}" "${new}/Contents/Resources/"
+
+  plutil -create xml1 "${plist}"
+  plutil -insert CFBundlePackageType -string APPL "${plist}"
+  plutil -insert CFBundleName -string "${name}" "${plist}"
+  plutil -insert CFBundleExecutable -string "${name}" "${plist}"
+  plutil -insert CFBundleIdentifier -string "${identifier}" "${plist}"
+  # No Dock icon, so that the app in use keeps the focus
+  plutil -insert LSUIElement -bool true "${plist}"
+  # The hardened runtime stops other programs from loading their code into the
+  # app, and so from using its permissions
+  if ! codesign --force --options runtime --sign - "${new}" 2>"${WORK}/codesign.log"; then
+    cat "${WORK}/codesign.log" >&2
+    return 1
+  fi
+}
+
+# Puts the built app in place. Only now, so that a failed build leaves the old one.
+install_app() {
+  local name="${1:?}"
+  mkdir -p "${APPS}"
+  rm -rf "${APPS:?}/${name}.app"
+  mv "${WORK}/${name}.app" "${APPS}/${name}.app"
+  echo "shortstack: built ${APPS}/${name}.app"
+}
+
+# Starts Shortstack Daemon.app again, so that it reads the shortcuts file, and at every login
+start_daemon() {
+  local domain plist="${WORK}/agent.plist" try
+  domain="gui/$(id -u)"
+
+  plutil -create xml1 "${plist}"
+  plutil -insert Label -string "${AGENT_LABEL}" "${plist}"
+  plutil -insert ProgramArguments -array "${plist}"
+  plutil -insert ProgramArguments.0 -string "${APPS}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" "${plist}"
+  plutil -insert RunAtLoad -bool true "${plist}"
+  # Start it again if it crashes, but not if it quits for lack of a shortcuts file
+  plutil -insert KeepAlive -json '{"SuccessfulExit":false}' "${plist}"
+  # Shortcuts only exist where there is a screen
+  plutil -insert LimitLoadToSessionType -string Aqua "${plist}"
+  plutil -insert StandardErrorPath -string "${HOME}/Library/Logs/Shortstack Daemon.log" "${plist}"
+
+  mkdir -p "$(dirname "${AGENT}")"
+  cp "${plist}" "${AGENT}"
+  launchctl bootout "${domain}/${AGENT_LABEL}" 2>/dev/null || true
+  # Stopping takes a moment, and starting fails until it is done
+  for try in 1 2 3 4 5 6; do
+    if launchctl bootstrap "${domain}" "${AGENT}" 2>/dev/null; then
+      echo "shortstack: started Shortstack Daemon.app"
+      return
+    fi
+    sleep 0.5
+  done
+  echo "shortstack: could not start Shortstack Daemon.app" >&2
+  return 1
+}
+
+trim() { sed -E 's/^[[:space:]]+|[[:space:]]+$//g' <<<"$1"; }
+
+# Gives the menu items of the shortcuts file their keys (System Settings >
+# Keyboard > Keyboard Shortcuts > App Shortcuts). An app that is open picks them
+# up the next time it starts.
+set_menu_keys() {
+  local keys action item
+  # The second test is for a last line without a line break
+  while IFS='|' read -r keys action || [[ -n "${keys}" ]]; do
+    keys="$(trim "${keys}")"
+    action="$(trim "${action}")"
+    [[ "${keys}" != \#* && "${action}" == menu\ * ]] || continue
+    item="$(trim "${action#menu }")"
+    keys="${keys/return/↩}"
+    keys="${keys/space/ }"
+    # defaults parses the name and the keys, so they need quotes of their own
+    defaults write -g NSUserKeyEquivalents -dict-add "\"${item}\"" "\"${keys}\""
+    echo "shortstack: menu item ${item} is ${keys}"
+  done <"${CONFIG}"
+}
+
+if [[ ! -e "${CONFIG}" ]]; then
+  mkdir -p "$(dirname "${CONFIG}")"
+  cp "${BASE}/shortcuts.example" "${CONFIG}"
+  echo "shortstack: created ${CONFIG} from the example. Edit it and run ./install again."
+fi
+
+if up_to_date "Shortstack" "${BASE}/src/windows.swift"; then
+  echo "shortstack: Shortstack.app is up to date"
+else
+  build Shortstack shortstack.windows "${BASE}/src/windows.swift"
+  install_app "Shortstack"
+  echo "shortstack: macOS will ask to allow Shortstack the first time it is used"
+fi
+
+if up_to_date "Shortstack Daemon" "${BASE}/src/daemon.swift"; then
+  echo "shortstack: Shortstack Daemon.app is up to date"
+else
+  build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon.swift"
+  install_app "Shortstack Daemon"
+fi
+
+# Stops here, with the mistakes, if the shortcuts file has any
+"${APPS}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" --check "${CONFIG}"
+start_daemon
+set_menu_keys
