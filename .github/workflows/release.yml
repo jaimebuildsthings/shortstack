@@ -10,6 +10,8 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  # For the "lint" status on the release commit (see the script)
+  statuses: write
 
 concurrency:
   group: release
