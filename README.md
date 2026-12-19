@@ -24,7 +24,7 @@ With Homebrew:
 ```sh
 brew tap jaimebuildsthings/shortstack https://github.com/jaimebuildsthings/shortstack
 brew trust jaimebuildsthings/shortstack
-brew install --HEAD shortstack
+brew install shortstack
 shortstack apply
 ```
 
@@ -34,7 +34,8 @@ that line out there.
 
 Homebrew only fetches the source and adds the `shortstack` command. `shortstack apply`
 builds the apps on your Mac, starts them and applies your shortcuts. Run it again after
-`brew upgrade`.
+`brew upgrade`. For the code on `main` instead of the last release, use
+`brew install --HEAD shortstack`.
 
 Or from a clone, where `./install` does the same as `shortstack apply`, and `./uninstall`
 the same as `shortstack remove`:
@@ -149,6 +150,15 @@ brew uninstall shortstack
 In that order: the first removes the apps and their permissions, the second the command.
 It keeps `~/.config/shortstack`. Keys of menu items stay until you remove them in System
 Settings > Keyboard > Keyboard Shortcuts > App Shortcuts.
+
+## Releases
+
+Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org),
+and a check on each pull request enforces it. After a merge to `main`, a workflow reads
+the commits since the last release and opens a pull request named `chore: release X.Y.Z`:
+`fix` and `perf` raise the patch number, `feat` the minor one, and a breaking change
+(`!` before the colon) the major one, or the minor one before 1.0. Merging that pull
+request tags the release.
 
 ## License
 

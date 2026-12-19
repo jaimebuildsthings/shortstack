@@ -1,0 +1,27 @@
+# Tags a merged release, or opens the pull request for the next one.
+# See .github/scripts/release. No third-party actions: only gh, which the
+# runner already has.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/contents/.github/scripts/release?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "${RUNNER_TEMP}/release"
+          bash "${RUNNER_TEMP}/release"
