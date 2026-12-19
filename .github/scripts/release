@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# Runs on every push to main and does one of two things.
+# Runs on every push to main.
 #
-# 1. The formula names a version that has no tag yet: a release pull request
-#    was just merged. Tags this commit and publishes the release.
-# 2. Otherwise it reads the commits since the last tag and picks the next
-#    version: a breaking change bumps the major number (the minor one before
-#    1.0), "feat" the minor one, "fix" and "perf" the patch one. It then opens
-#    the release pull request, or updates the open one, with the new version in
-#    the formula. Other commit types alone do not make a release.
+# 1. Reads the commits since the last version tag and picks the next version: a
+#    breaking change bumps the major number (the minor one before 1.0), "feat"
+#    the minor one, "fix" and "perf" the patch one. If there is one, it tags
+#    this commit and publishes the release. Other commit types alone do not
+#    make a release.
+# 2. Makes the formula in the tap install the last release. The formula is
+#    written from .github/formula/shortstack.rb as it was in that release, so
+#    its install steps always fit the source it installs. This step also runs
+#    when there was nothing to release, so running the workflow again repairs a
+#    tap that an earlier run could not update.
 #
-# Merging the release pull request is what releases, so that stays a decision
-# of a person.
-#
-# Needs GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF_NAME and a gh that is signed
-# in and may write contents, pull requests and commit statuses.
+# Needs GITHUB_REPOSITORY, GITHUB_SHA, a gh that is signed in and may write
+# contents, and in TAP_DEPLOY_KEY the private half of a deploy key of the tap.
 
 set -euo pipefail
 
-FORMULA="Formula/shortstack.rb"
-BRANCH="release/next"
+TAP_REMOTE="${TAP_REMOTE:-git@github.com:jaimebuildsthings/homebrew-shortstack.git}"
+TEMPLATE=".github/formula/shortstack.rb"
+WORK="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+# The host key that GitHub publishes, so that the push cannot go to another host
+GITHUB_HOST_KEY="github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 BREAKING='^(BREAKING |[a-z]+(\([^)]*\))?!: )'
 FEATURE='^feat(\([^)]*\))?: '
 FIX='^(fix|perf)(\([^)]*\))?: '
@@ -62,26 +65,57 @@ next_version() {
   echo "${major}.${minor}.${patch}"
 }
 
-version_in() { sed -nE 's/.*tag: *"v([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' <<<"$1" | head -n 1; }
+# Reads tag names, one per line, and prints the highest version among them.
+latest_version() {
+  { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
+}
 
-with_version() { sed -E "s/(tag: *\")v[0-9]+\.[0-9]+\.[0-9]+\"/\1v$2\"/" <<<"$1"; }
+# Loads the deploy key into an agent that lives as long as this script, so that
+# the key is never written to the disk of the runner.
+use_deploy_key() {
+  local known
+  eval "$(ssh-agent -s)" >/dev/null
+  trap 'ssh-agent -k >/dev/null' EXIT
+  ssh-add -q - <<<"${TAP_DEPLOY_KEY:?}"
+  known="$(mktemp "${WORK}/known.XXXXXX")"
+  echo "${GITHUB_HOST_KEY}" >"${known}"
+  export GIT_SSH_COMMAND="ssh -o UserKnownHostsFile=${known} -o StrictHostKeyChecking=yes"
+}
+
+# update_tap VERSION REVISION TEMPLATE-TEXT
+update_tap() {
+  local version="$1" revision="$2" template="$3" dir
+  if [[ "${TAP_REMOTE}" == git@* ]]; then use_deploy_key; fi
+  dir="$(mktemp -d "${WORK}/tap.XXXXXX")"
+  # An empty tap has no main branch yet: the push below makes it
+  if ! git clone --quiet --branch main "${TAP_REMOTE}" "${dir}" 2>/dev/null; then
+    git clone --quiet "${TAP_REMOTE}" "${dir}" 2>/dev/null
+  fi
+  mkdir -p "${dir}/Formula"
+  sed -e "s/{{tag}}/v${version}/" -e "s/{{revision}}/${revision}/" <<<"${template}" \
+    >"${dir}/Formula/shortstack.rb"
+  git -C "${dir}" add Formula/shortstack.rb
+  if git -C "${dir}" diff --cached --quiet 2>/dev/null; then
+    echo "release: the tap already installs v${version}"
+    return
+  fi
+  git -C "${dir}" -c user.name="github-actions[bot]" \
+    -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+    commit --quiet -m "shortstack ${version}"
+  git -C "${dir}" push --quiet origin HEAD:refs/heads/main
+  echo "release: the tap now installs v${version}"
+}
+
+template_at() { gh api "$1/contents/${TEMPLATE}?ref=$2" -H "Accept: application/vnd.github.raw" 2>/dev/null; }
 
 main() {
   local api="repos/${GITHUB_REPOSITORY:?}" sha="${GITHUB_SHA:?}"
-  local formula current commits bump next tree commit body number
+  local current commits bump next revision template
 
-  formula="$(gh api "${api}/contents/${FORMULA}?ref=${sha}" -H "Accept: application/vnd.github.raw")"
-  current="$(version_in "${formula}")"
+  current="$(gh api "${api}/tags" --paginate --jq '.[].name' | latest_version)"
   if [[ -z "${current}" ]]; then
-    echo "release: no version tag in ${FORMULA}" >&2
+    echo "release: no version tag to count from; push the first one by hand" >&2
     return 1
-  fi
-
-  if ! gh api "${api}/git/ref/tags/v${current}" >/dev/null 2>&1; then
-    gh release create "v${current}" --repo "${GITHUB_REPOSITORY}" --target "${sha}" \
-      --title "v${current}" --generate-notes
-    echo "release: published v${current}"
-    return
   fi
 
   # A subject line per commit, marked when the body announces a breaking change
@@ -90,43 +124,19 @@ main() {
   bump="$(bump_of <<<"${commits}")"
   if [[ "${bump}" == none ]]; then
     echo "release: nothing to release since v${current}"
-    return
-  fi
-  next="$(next_version "${current}" "${bump}")"
-
-  # One commit on top of this one, made through the API so that no checkout or
-  # push is needed. The branch is moved to it in one step: a branch that is
-  # level with main for a moment would close the open pull request.
-  tree="$(gh api "${api}/git/commits/${sha}" --jq .tree.sha)"
-  tree="$(jq -n --arg base "${tree}" --arg path "${FORMULA}" \
-    --arg content "$(with_version "${formula}" "${next}")"$'\n' \
-    '{base_tree: $base, tree: [{path: $path, mode: "100644", type: "blob", content: $content}]}' |
-    gh api -X POST "${api}/git/trees" --input - --jq .sha)"
-  commit="$(jq -n --arg message "chore: release ${next}" --arg tree "${tree}" --arg parent "${sha}" \
-    '{message: $message, tree: $tree, parents: [$parent]}' |
-    gh api -X POST "${api}/git/commits" --input - --jq .sha)"
-  # A pull request opened by a workflow does not start other workflows, so the
-  # required "lint" check would never report on it. This commit only changes a
-  # version number and its message is written above, so it is marked as passed.
-  gh api -X POST "${api}/statuses/${commit}" -f state=success -f context=lint \
-    -f description="Release commit made by the release workflow" >/dev/null
-  if gh api "${api}/git/ref/heads/${BRANCH}" >/dev/null 2>&1; then
-    gh api -X PATCH "${api}/git/refs/heads/${BRANCH}" -f sha="${commit}" -F force=true >/dev/null
   else
-    gh api -X POST "${api}/git/refs" -f ref="refs/heads/${BRANCH}" -f sha="${commit}" >/dev/null
+    next="$(next_version "${current}" "${bump}")"
+    gh release create "v${next}" --repo "${GITHUB_REPOSITORY}" --target "${sha}" \
+      --title "v${next}" --generate-notes
+    echo "release: published v${next}"
+    current="${next}"
   fi
 
-  body="$(printf 'Merging this releases v%s.\n\nChanges since v%s:\n\n%s\n' \
-    "${next}" "${current}" "$(sed 's/^/- /' <<<"${commits}")")"
-  number="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${BRANCH}" --state open \
-    --json number --jq '.[0].number // empty')"
-  if [[ -n "${number}" ]]; then
-    gh pr edit "${number}" --repo "${GITHUB_REPOSITORY}" --title "chore: release ${next}" --body "${body}"
-  else
-    gh pr create --repo "${GITHUB_REPOSITORY}" --base "${GITHUB_REF_NAME:?}" --head "${BRANCH}" \
-      --title "chore: release ${next}" --body "${body}"
-  fi
-  echo "release: pull request for v${next} is ready"
+  revision="$(gh api "${api}/commits/v${current}" --jq .sha)"
+  # Releases from before the formula moved to the tap have no template of their
+  # own: they get the one of this commit.
+  template="$(template_at "${api}" "${revision}" || template_at "${api}" "${sha}")"
+  update_tap "${current}" "${revision}" "${template}"
 }
 
 [[ "${BASH_SOURCE[0]}" != "$0" ]] || main "$@"
