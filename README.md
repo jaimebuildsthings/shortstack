@@ -1,5 +1,7 @@
 # shortstack
 
+<img src="assets/icon.png" width="128" alt="The shortstack icon: three cascaded windows">
+
 Keyboard shortcuts and window management for macOS, in about 600 lines of Swift that
 you build yourself.
 

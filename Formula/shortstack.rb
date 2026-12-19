@@ -12,7 +12,7 @@ class Shortstack < Formula
   depends_on :macos
 
   def install
-    libexec.install "bin", "install", "uninstall", "shortcuts.example", "src"
+    libexec.install "assets", "bin", "install", "uninstall", "shortcuts.example", "src"
     bin.install_symlink libexec/"bin/shortstack"
   end
 
