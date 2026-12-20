@@ -86,10 +86,12 @@ use_deploy_key() {
 
 # tag_commit API TAG prints the commit that the tag points to, or nothing when
 # there is no such tag. It asks for the tag by its full name, so that a branch
-# of the same name cannot stand in.
+# of the same name cannot stand in. When gh fails, as it does for a 404, it
+# prints GitHub's error body on stdout, so its output is read only on success.
 tag_commit() {
-  local type="" sha=""
-  read -r type sha < <(gh api "$1/git/ref/tags/$2" --jq '.object | "\(.type) \(.sha)"' 2>/dev/null) || true
+  local found type="" sha=""
+  found="$(gh api "$1/git/ref/tags/$2" --jq '.object | "\(.type) \(.sha)"' 2>/dev/null)" || return 0
+  read -r type sha <<<"${found}"
   if [[ "${type}" == tag ]]; then
     sha="$(gh api "$1/git/tags/${sha}" --jq .object.sha)"
   fi
