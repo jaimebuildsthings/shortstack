@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Tests the parts of the release script that need no network, with a stub gh
+# where they call GitHub. Run from anywhere: .github/scripts/test
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/release
+source "${here}/release"
+
+failures=0
+# check NAME EXPECTED ACTUAL
+check() {
+  if [[ "$2" != "$3" ]]; then
+    printf 'FAIL %s\n  expected: %q\n  actual:   %q\n' "$1" "$2" "$3"
+    failures=$((failures + 1))
+  fi
+}
+
+# tag_commit, against a stub gh. v1.0.0 points at a commit, v2.0.0 at an
+# annotated tag, and any other tag is missing: gh then prints GitHub's error
+# body on stdout, as it does for a 404 even with --jq, and fails.
+commit=0123456789abcdef0123456789abcdef01234567
+annotated=89abcdef0123456789abcdef0123456789abcdef
+gh() {
+  case "$2" in
+    repos/o/r/git/ref/tags/v1.0.0) echo "commit ${commit}" ;;
+    repos/o/r/git/ref/tags/v2.0.0) echo "tag ${annotated}" ;;
+    "repos/o/r/git/tags/${annotated}") echo "${commit}" ;;
+    *)
+      echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/git/refs#get-a-reference","status":"404"}'
+      echo 'gh: Not Found (HTTP 404)' >&2
+      return 1
+      ;;
+  esac
+}
+check "a tag on a commit" "${commit}" "$(tag_commit repos/o/r v1.0.0)"
+check "an annotated tag is followed to its commit" "${commit}" "$(tag_commit repos/o/r v2.0.0)"
+check "a tag GitHub can't find is missing" "" "$(tag_commit repos/o/r v3.0.0)"
+unset -f gh
+
+# bump_of: the largest bump among the subjects wins
+check "a breaking change after a fix is major" major "$(printf 'fix: a\nfeat(cli)!: b\n' | bump_of)"
+check "a feature after a fix is minor" minor "$(printf 'fix: a\nfeat: b\n' | bump_of)"
+check "perf is a patch" patch "$(printf 'docs: a\nperf(run): b\n' | bump_of)"
+check "chores and docs make no release" none "$(printf 'chore: a\ndocs: b\nci: c\n' | bump_of)"
+
+# next_version
+check "major before 1.0 bumps the minor number" 0.3.0 "$(next_version 0.2.1 major)"
+check "major after 1.0" 2.0.0 "$(next_version 1.4.2 major)"
+check "minor resets patch" 1.5.0 "$(next_version 1.4.2 minor)"
+check "patch" 1.4.3 "$(next_version 1.4.2 patch)"
+check "no bump is an error" error "$(next_version 1.4.2 none || echo error)"
+
+if ((failures)); then
+  echo "${failures} failed"
+  exit 1
+fi
+echo "all passed"
