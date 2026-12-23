@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Builds the apps for Apple silicon and packs them for the Homebrew formula:
+# .github/scripts/package OUT_FILE
+#
+# Runs on a Mac, in a checkout. OUT_FILE is a .tar.gz with one folder, shortstack/,
+# that holds what the formula installs: the files of the commit, and in apps/ the two
+# apps, built by the functions of the install script. Then it checks the result.
+#
+# The file does not know its version: the release script picks that later, and gives
+# the file its name.
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=install
+source "${here}/../../install"
+
+# The oldest macOS that the formula allows
+TARGET=arm64-apple-macos14.0
+
+main() {
+  local out="${1:?usage: package OUT_FILE}" stage unpacked name expected embedded
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/package.XXXXXX")"
+  trap 'rm -rf "${WORK:?}"' EXIT
+  stage="${WORK}/stage"
+  mkdir "${stage}"
+
+  git -C "${BASE}" archive --prefix=shortstack/ HEAD \
+    assets bin install uninstall shortcuts.example src LICENSE README.md | tar -x -C "${stage}"
+  # Built from the commit, not from the files around it
+  BASE="${stage}/shortstack"
+  ICON="${BASE}/assets/Shortstack.icns"
+  build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon" -target "${TARGET}"
+  printf '%s' "$(code_hash "${WORK}/Shortstack Daemon.app")" >"${WORK}/daemon-hash"
+  build_windows -target "${TARGET}"
+  mkdir "${BASE}/apps"
+  mv "${WORK}/Shortstack Daemon.app" "${WORK}/Shortstack.app" "${BASE}/apps/"
+  # No files with the extended attributes of this Mac
+  COPYFILE_DISABLE=1 tar --no-xattrs -czf "${out}" -C "${stage}" shortstack
+
+  unpacked="${WORK}/unpacked"
+  mkdir "${unpacked}"
+  tar -xzf "${out}" -C "${unpacked}"
+  for name in "Shortstack Daemon" "Shortstack"; do
+    codesign --verify --strict "${unpacked}/shortstack/apps/${name}.app"
+  done
+  "${unpacked}/shortstack/apps/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" \
+    --check "${unpacked}/shortstack/shortcuts.example"
+  # Shortstack only listens to the daemon whose hash it holds
+  expected="$(code_hash "${unpacked}/shortstack/apps/Shortstack Daemon.app")"
+  embedded="$(<"${unpacked}/shortstack/apps/Shortstack.app/Contents/Resources/daemon-hash")"
+  if [[ -z "${expected}" || "${embedded}" != "${expected}" ]]; then
+    echo "package: Shortstack was built for the daemon ${embedded:-(none)}, not ${expected:-(none)}" >&2
+    return 1
+  fi
+  ls -l "${out}"
+}
+
+main "$@"
