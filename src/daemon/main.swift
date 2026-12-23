@@ -14,41 +14,46 @@ func log(_ message: String) {
   FileHandle.standardError.write("\(Date()) \(message)\n".data(using: .utf8)!)
 }
 
-/// Opens the app, or switches to it. With arguments, starts it in the background.
-func open(_ url: URL, arguments: [String]? = nil) {
-  let configuration = NSWorkspace.OpenConfiguration()
-  if let arguments {
-    configuration.arguments = arguments
-    // Arguments only reach an app that is not running yet, so a key that is pressed
-    // while the last one is still at work starts a second one
-    configuration.createsNewApplicationInstance = true
-    // The app in use stays the one in front: the window app looks at it
-    configuration.activates = false
-  }
+/// Opens the app, or switches to it
+func open(_ url: URL, _ configuration: NSWorkspace.OpenConfiguration = .init()) {
   NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
     if let error { log("could not open \(url.path): \(error.localizedDescription)") }
   }
 }
 
+let server = RequestServer()
+
+/// Starts Shortstack.app, which then asks for this request
+func ask(_ request: String...) {
+  server.add(request)
+  let configuration = NSWorkspace.OpenConfiguration()
+  // Each one handles one request, so a key that is pressed while the last one is
+  // still at work starts a second one
+  configuration.createsNewApplicationInstance = true
+  // The app in use stays the one in front: the window app looks at it
+  configuration.activates = false
+  // Installed next to this app
+  open(
+    Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Shortstack.app"),
+    configuration)
+}
+
 /// Runs the action. The app is the one under the pointer, for a mouse button.
 func run(_ action: Action, over app: String? = nil) {
-  // Installed next to this app
-  let windows = Bundle.main.bundleURL.deletingLastPathComponent()
-    .appendingPathComponent("Shortstack.app")
   switch action {
-  case .cascade: open(windows, arguments: [])
-  case .fill: open(windows, arguments: ["fill"])
-  case .back: if let app, needsSwipe(app) { open(windows, arguments: ["back"]) }
-  case .forward: if let app, needsSwipe(app) { open(windows, arguments: ["forward"]) }
+  case .cascade: ask("cascade")
+  case .fill: ask("fill")
+  case .back: if let app, needsSwipe(app) { ask("back") }
+  case .forward: if let app, needsSwipe(app) { ask("forward") }
   case .missionControl:
     open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
-  case .display(let side): open(windows, arguments: ["display", side])
-  case .window(let number): open(windows, arguments: [String(number)])
+  case .display(let side): ask("display", side)
+  case .window(let number): ask("window", String(number))
   case .press(let keyCode, let modifiers):
     // The keys go to the app in use. With the pointer over another one, they would do
     // something there that was not asked for.
     if let app, app != NSWorkspace.shared.frontmostApplication?.bundleIdentifier { return }
-    open(windows, arguments: ["press", String(keyCode), String(modifiers)])
+    ask("press", String(keyCode), String(modifiers))
   case .menu, .nothing: break
   case .app(let app):
     let url =
@@ -79,6 +84,7 @@ if check != nil {
 }
 
 NSApplication.shared.setActivationPolicy(.accessory)
+server.start()
 
 var pressed = EventTypeSpec(
   eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))

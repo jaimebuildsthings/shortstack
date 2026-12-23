@@ -23,8 +23,8 @@ The first time you use one of these actions, an alert offers to open System Sett
 
 ## Renew the permission after an update
 
-The permission belongs to the exact build. After an update that changed `src/windows` or
-the icon, `shortstack apply` rebuilds the app, and macOS asks again.
+The permission belongs to the exact build. After an update that changed the source of
+either app or the icon, `shortstack apply` rebuilds Shortstack, and macOS asks again.
 
 1. On the same page of System Settings, select **Shortstack** and then the **-** button.
 2. Add the app again, as [above](#give-the-permission).
@@ -46,8 +46,11 @@ Two apps keep the permission to as little code as possible:
   permission belongs to the exact build.
 - Both apps use the hardened runtime, so that other programs cannot load their code into
   them.
-- One gap: any program that runs as you can start Shortstack with the arguments that the
-  daemon uses, and so make it move a window or press keys, without a permission of its own.
+- Another program cannot tell Shortstack what to do. Shortstack ignores its arguments, asks
+  the daemon instead, and accepts the answer only from the build of the daemon that it was
+  installed with.
+- A program that can edit your shortcuts file can still change what your keys and buttons
+  do, once the daemon starts again. Nothing happens until you press them.
 - Neither app uses the network.
 - Shortstack reads the position, size and state of windows, and never their titles or
   contents. It writes its log, and where the filled windows were, in
