@@ -17,7 +17,7 @@ usage() {
   cat <<USAGE
 usage: shortstack <command>
 
-  apply   build the apps, start them and apply ~/.config/shortstack/shortcuts.
+  apply   install the apps, start them and apply ~/.config/shortstack/shortcuts.
           Run it after changing the shortcuts, and after "brew upgrade".
   remove  remove the apps and their permissions. Keeps your shortcuts.
   help    show this

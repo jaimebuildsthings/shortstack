@@ -1,5 +1,5 @@
-# Runs the unit tests. No third-party actions: only git and Swift, which the runner
-# already has.
+# Runs the unit tests and packs the apps, and on main releases them. No third-party
+# actions: only GitHub's own, to hand the apps from one job to the next.
 name: Test
 
 on:
@@ -7,12 +7,14 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   test:
     runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - name: Get the source
         run: |
@@ -25,3 +27,47 @@ jobs:
         run: |
           tests/install
           .github/scripts/test
+      # On each pull request too, so that a build that fails shows before a release
+      - name: Pack the apps for Homebrew
+        run: .github/scripts/package "${RUNNER_TEMP}/apps.tar.gz"
+      - name: Keep them for the release
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apps
+          path: ${{ runner.temp }}/apps.tar.gz
+          if-no-files-found: error
+          # Gzipped already
+          compression-level: 0
+
+  # Tags a release when the merged commits call for one, attaches the apps to it, and
+  # updates the formula in the tap. See .github/scripts/release. It is a job of this
+  # workflow so that it releases exactly the commit that passed the tests.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+    # The deploy key is a secret of this environment, which only main may use.
+    # A workflow that someone pushes on another branch cannot read it.
+    environment: release
+    steps:
+      - name: Fetch the apps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apps
+          path: ${{ runner.temp }}/package
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Write access to jaimebuildsthings/homebrew-shortstack and nothing else
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+          PACKAGE: ${{ runner.temp }}/package/apps.tar.gz
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/contents/.github/scripts/release?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" > "${RUNNER_TEMP}/release"
+          bash "${RUNNER_TEMP}/release"
