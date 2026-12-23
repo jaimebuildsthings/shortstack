@@ -119,7 +119,7 @@ macOS 27.3 gives you two choices:
 
 Things to know:
 
-- The approval belongs to the exact build. If you update shortstack and `windows.swift`
+- The approval belongs to the exact build. If you update shortstack and `src/windows`
   has changed, macOS asks again: remove the old entry with the - button and add the app
   again. The install script does not rebuild an app whose source is unchanged.
 - For the same reason, a program that replaces the app on disk does not get its
@@ -152,6 +152,17 @@ brew uninstall shortstack
 In that order: the first removes the apps and their permissions, the second the command.
 It keeps `~/.config/shortstack`. Keys of menu items stay until you remove them in System
 Settings > Keyboard > Keyboard Shortcuts > App Shortcuts.
+
+## Tests
+
+```sh
+swift test             # reading the shortcuts, and where windows go
+tests/install          # the menu items of the shortcuts file
+.github/scripts/test   # the release and lint scripts
+```
+
+A workflow runs them on each pull request. What talks to macOS, such as moving a window
+or registering a key, has no tests: try it with `./install`.
 
 ## Releases
 

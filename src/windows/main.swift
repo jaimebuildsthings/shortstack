@@ -13,10 +13,6 @@
 import AppKit
 import ApplicationServices
 
-let offsetStep: CGFloat = 32
-/// With many windows, start again at the top left rather than go below this size
-let minSizeRatio: CGFloat = 0.65
-
 var report = ["\(Date()) allowed: \(AXIsProcessTrusted())"]
 /// Whether macOS kept an app from this one, for lack of permission
 var refused = false
@@ -102,15 +98,9 @@ func movableWindows(of app: NSRunningApplication, _ element: AXUIElement) -> [AX
 
 /// The part of each display that windows can use, the main display first
 func displayAreas() -> [CGRect] {
-  // AppKit measures up from the bottom of the main display, window positions
-  // down from its top
   let screens = NSScreen.screens
   guard let main = screens.first else { return [] }
-  return screens.map {
-    let area = $0.visibleFrame
-    return CGRect(
-      x: area.minX, y: main.frame.height - area.maxY, width: area.width, height: area.height)
-  }
+  return screens.map { fromTop($0.visibleFrame, mainHeight: main.frame.height) }
 }
 
 func frame(of window: AXUIElement) -> CGRect? {
@@ -127,12 +117,7 @@ func frame(of window: AXUIElement) -> CGRect? {
 
 /// The display that shows most of the window
 func displayIndex(of window: AXUIElement, in areas: [CGRect]) -> Int {
-  guard let frame = frame(of: window) else { return 0 }
-  let shown = areas.map { area -> CGFloat in
-    let part = area.intersection(frame)
-    return part.isNull ? 0 : part.width * part.height
-  }
-  return shown.indices.max { shown[$0] < shown[$1] } ?? 0
+  frame(of: window).map { displayIndex(of: $0, in: areas) } ?? 0
 }
 
 func cascade() -> Int {
@@ -153,9 +138,7 @@ func cascade() -> Int {
     if !windows.isEmpty { groups.append((element, windows)) }
   }
 
-  let steps = zip(areas, totals).map { area, total in
-    min(max(total - 1, 0), Int(min(area.width, area.height) * (1 - minSizeRatio) / offsetStep))
-  }
+  let steps = zip(areas, totals).map { cascadeSteps(in: $0, windows: $1) }
   var placed = areas.map { _ in 0 }
 
   for group in groups {
@@ -165,14 +148,8 @@ func cascade() -> Int {
     usleep(50_000)
 
     for (window, display) in group.windows {
-      let area = areas[display]
-      let shift = CGFloat(placed[display] % (steps[display] + 1)) * offsetStep
-      let inset = CGFloat(steps[display]) * offsetStep
       let (moved, note) = place(
-        window,
-        CGRect(
-          x: area.minX + shift, y: area.minY + shift, width: area.width - inset,
-          height: area.height - inset))
+        window, cascadeFrame(placed[display], steps: steps[display], in: areas[display]))
       let raised = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
       report.append("display \(display + 1): \(note), raise \(raised.rawValue)")
       if moved { placed[display] += 1 }
@@ -212,11 +189,6 @@ struct Filled: Codable {
 /// The filled windows, by the number that macOS gives a window until it is closed
 let filledFile = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
   .appendingPathComponent("shortstack/filled.json")
-
-func near(_ a: CGRect, _ b: CGRect) -> Bool {
-  abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2
-    && abs(a.height - b.height) < 2
-}
 
 func windowList(_ options: CGWindowListOption) -> [[String: Any]] {
   CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
@@ -273,37 +245,6 @@ func fill() -> Bool {
   return moved
 }
 
-/// The display on that side of this one. "next" is the one after it, and the first
-/// one after the last.
-func display(_ side: String, of index: Int, in areas: [CGRect]) -> Int? {
-  let from = areas[index]
-  // How far a display lies to that side, measured between the centers, and
-  // whether it is next to this one or only further that way
-  let distance: (CGRect) -> CGFloat
-  let beside: (CGRect) -> Bool
-  let half: CGFloat
-  let sideways = side == "left" || side == "right"
-  switch side {
-  case "left": distance = { from.midX - $0.midX }
-  case "right": distance = { $0.midX - from.midX }
-  case "up": distance = { from.midY - $0.midY }
-  case "down": distance = { $0.midY - from.midY }
-  default: return areas.count > 1 ? (index + 1) % areas.count : nil
-  }
-  if sideways {
-    beside = { min($0.maxY, from.maxY) - max($0.minY, from.minY) > 1 }
-    half = from.width / 2
-  } else {
-    beside = { min($0.maxX, from.maxX) - max($0.minX, from.minX) > 1 }
-    half = from.height / 2
-  }
-  let others = areas.indices.filter { $0 != index && distance(areas[$0]) > 1 }
-  // A display that only touches a corner counts if it is clearly on that side
-  var found = others.filter { beside(areas[$0]) }
-  if found.isEmpty { found = others.filter { distance(areas[$0]) >= half } }
-  return found.min { distance(areas[$0]) < distance(areas[$1]) }
-}
-
 /// Moves the window that has the focus to the display on that side, to the same
 /// place there
 func moveToDisplay(_ side: String) -> Bool {
@@ -314,15 +255,7 @@ func moveToDisplay(_ side: String) -> Bool {
     report.append("display \(side): there is none, from display \(index + 1) of \(areas.count)")
     return false
   }
-  let from = areas[index]
-  let to = areas[target]
-  // Displays differ in size: keep the share of the display that the window takes
-  let x = to.width / from.width
-  let y = to.height / from.height
-  let origin = CGPoint(
-    x: to.minX + (frame.minX - from.minX) * x, y: to.minY + (frame.minY - from.minY) * y)
-  let size = CGSize(width: min(frame.width * x, to.width), height: min(frame.height * y, to.height))
-  let (moved, note) = place(window, CGRect(origin: origin, size: size))
+  let (moved, note) = place(window, translate(frame, from: areas[index], to: areas[target]))
   report.append("display \(side): from \(index + 1) to \(target + 1), \(note)")
   return moved
 }
@@ -356,13 +289,7 @@ func raise(_ number: Int) -> Bool {
     for window in movableWindows(of: app, element) {
       guard let frame = frame(of: window) else { continue }
       guard displayIndex(of: window, in: areas) == current else { continue }
-      let x = frame.minX - areas[current].minX
-      let y = frame.minY - areas[current].minY
-      let slot = Int((x / offsetStep).rounded())
-      // Only windows that are still where the cascade put them
-      guard slot >= 0, abs(x - CGFloat(slot) * offsetStep) < 4,
-        abs(y - CGFloat(slot) * offsetStep) < 4
-      else { continue }
+      guard let slot = cascadeSlot(of: frame, in: areas[current]) else { continue }
       stack.append((slot, app, element, window))
     }
   }

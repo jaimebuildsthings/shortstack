@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Tests the parts of the release script that need no network, with a stub gh
-# where they call GitHub. Run from anywhere: .github/scripts/test
+# Tests the parts of the release and lint scripts that need no network, with a stub
+# gh where they call GitHub. Run from anywhere: .github/scripts/test
 
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.github/scripts/release
 source "${here}/release"
+# shellcheck source=.github/scripts/lint-commits
+source "${here}/lint-commits"
 
 failures=0
 # check NAME EXPECTED ACTUAL
@@ -51,6 +53,13 @@ check "major after 1.0" 2.0.0 "$(next_version 1.4.2 major)"
 check "minor resets patch" 1.5.0 "$(next_version 1.4.2 minor)"
 check "patch" 1.4.3 "$(next_version 1.4.2 patch)"
 check "no bump is an error" error "$(next_version 1.4.2 none || echo error)"
+
+# subject_ok
+verdict() { if subject_ok "$1"; then echo ok; else echo refused; fi; }
+check "a scope and a breaking change" ok "$(verdict 'feat(cli)!: add x')"
+check "an unknown type" refused "$(verdict 'feature: add x')"
+check "no space after the colon" refused "$(verdict 'fix:x')"
+check "no summary" refused "$(verdict 'fix: ')"
 
 if ((failures)); then
   echo "${failures} failed"
