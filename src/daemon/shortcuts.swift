@@ -132,6 +132,12 @@ func shortcut(
     ?? matches.first { $0.app == nil }
 }
 
+/// Whether a menu item can have this key. The install script gives macOS the characters
+/// as they are written, so the name of a key would not work.
+func fitsMenu(_ key: String) -> Bool {
+  !key.hasPrefix("mouse") && !["tab", "escape", "left", "right", "up", "down"].contains(key)
+}
+
 func parse(_ text: String) -> (shortcuts: [Shortcut], problems: [String]) {
   var shortcuts: [Shortcut] = []
   var problems: [String] = []
@@ -148,7 +154,11 @@ func parse(_ text: String) -> (shortcuts: [Shortcut], problems: [String]) {
       continue
     }
     if case .menu = action {
-      if app != nil { problems.append("only a mouse button can depend on the app: \(line)") }
+      if app != nil {
+        problems.append("only a mouse button can depend on the app: \(line)")
+      } else if !fitsMenu(combination(fields[0]).key) {
+        problems.append("a menu item cannot have the keys \"\(fields[0])\": \(line)")
+      }
       continue
     }
     let (key, modifiers) = combination(fields[0])
@@ -171,6 +181,14 @@ func parse(_ text: String) -> (shortcuts: [Shortcut], problems: [String]) {
     }
     shortcuts.append(
       Shortcut(trigger: trigger, modifiers: modifiers, action: action, app: app, line: line))
+  }
+  // Pressing the keys of a shortcut runs it, which could go on forever
+  for shortcut in shortcuts {
+    if case .press(let keyCode, let modifiers) = shortcut.action,
+      shortcuts.contains(where: { $0.trigger == .key(keyCode) && $0.modifiers == modifiers })
+    {
+      problems.append("presses the keys of a shortcut: \(shortcut.line)")
+    }
   }
   return (shortcuts, problems)
 }

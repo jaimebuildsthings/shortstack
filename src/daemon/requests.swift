@@ -11,11 +11,15 @@ import Foundation
 
 /// What is still to be done, the oldest first
 struct RequestQueue {
-  private var waiting: [(request: [String], time: Date)] = []
+  private var waiting: [(id: UUID, request: [String], time: Date)] = []
 
-  mutating func add(_ request: [String], at time: Date) {
-    waiting.append((request, time))
+  mutating func add(_ request: [String], at time: Date) -> UUID {
+    let id = UUID()
+    waiting.append((id, request, time))
+    return id
   }
+
+  mutating func remove(_ id: UUID) { waiting.removeAll { $0.id == id } }
 
   /// Takes out the next request, or an empty one. One that has waited for long is
   /// dropped: Shortstack did not start for it, and it would now come as a surprise.
@@ -36,7 +40,9 @@ final class RequestServer: NSObject, NSXPCListenerDelegate, Requests {
     listener.resume()
   }
 
-  func add(_ request: [String]) { queue.add(request, at: Date()) }
+  func add(_ request: [String]) -> UUID { queue.add(request, at: Date()) }
+
+  func remove(_ id: UUID) { queue.remove(id) }
 
   func next(_ reply: @escaping ([String]) -> Void) {
     DispatchQueue.main.async { reply(self.queue.next(at: Date())) }

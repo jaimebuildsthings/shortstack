@@ -49,8 +49,9 @@ Two apps keep the permission to as little code as possible:
 - Another program cannot tell Shortstack what to do. Shortstack ignores its arguments, asks
   the daemon instead, and accepts the answer only from the build of the daemon that it was
   installed with.
-- A program that can edit your shortcuts file can still change what your keys and buttons
-  do, once the daemon starts again. Nothing happens until you press them.
+- One gap: a program that runs as you can start the daemon again with other shortcuts, and
+  so choose what your keys and buttons do, `press` included. Each action still needs you to
+  press something.
 - Neither app uses the network.
 - Shortstack reads the position, size and state of windows, and never their titles or
   contents. It writes its log, and where the filled windows were, in

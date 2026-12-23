@@ -135,3 +135,15 @@ func reportsMistypedApp(line: String) {
   #expect(shortcuts.count == 1)
   #expect(problems.count == 1)
 }
+
+@Test(arguments: ["mouse3 | menu Zoom", "^tab | menu Zoom", "^~left | menu Zoom"])
+func reportsKeysThatAMenuItemCannotHave(line: String) {
+  #expect(parse(line).problems.count == 1)
+}
+
+@Test func reportsPressingTheKeysOfAShortcut() {
+  #expect(
+    parse("^~a | press ^~b\n^~b | press @c").problems
+      == ["presses the keys of a shortcut: ^~a | press ^~b"])
+  #expect(parse("^~a | press ^~a").problems.count == 1)
+}

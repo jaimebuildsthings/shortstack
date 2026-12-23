@@ -137,12 +137,12 @@ Other terminals and browsers that switch tabs with Command-Shift-[ and Command-S
 the same way, with their own bundle identifier.
 
 The keys go to the app in use. A mouse button does nothing if the pointer is over another
-app.
+app or over the desktop. `press` cannot press the keys of another shortcut in the file.
 
 ### Menu items
 
-The key of a menu item can be a letter, a digit, `return` or `space`. The arrow keys do
-not work here.
+The key of a menu item can be a letter, a digit, `return` or `space`. The arrow keys,
+`tab`, `escape` and mouse buttons do not work here.
 
 An app that is open picks up the keys the next time it starts.
 

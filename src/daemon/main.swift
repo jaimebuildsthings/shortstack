@@ -15,9 +15,14 @@ func log(_ message: String) {
 }
 
 /// Opens the app, or switches to it
-func open(_ url: URL, _ configuration: NSWorkspace.OpenConfiguration = .init()) {
+func open(
+  _ url: URL, _ configuration: NSWorkspace.OpenConfiguration = .init(),
+  failed: @escaping () -> Void = {}
+) {
   NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
-    if let error { log("could not open \(url.path): \(error.localizedDescription)") }
+    guard let error else { return }
+    log("could not open \(url.path): \(error.localizedDescription)")
+    DispatchQueue.main.async(execute: failed)
   }
 }
 
@@ -25,7 +30,7 @@ let server = RequestServer()
 
 /// Starts Shortstack.app, which then asks for this request
 func ask(_ request: String...) {
-  server.add(request)
+  let id = server.add(request)
   let configuration = NSWorkspace.OpenConfiguration()
   // Each one handles one request, so a key that is pressed while the last one is
   // still at work starts a second one
@@ -35,11 +40,13 @@ func ask(_ request: String...) {
   // Installed next to this app
   open(
     Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Shortstack.app"),
-    configuration)
+    configuration,
+    // Or the next one to start would do this instead of what it was started for
+    failed: { server.remove(id) })
 }
 
-/// Runs the action. The app is the one under the pointer, for a mouse button.
-func run(_ action: Action, over app: String? = nil) {
+/// Runs the action. For a mouse button, the app is the one under the pointer, if known.
+func run(_ action: Action, byMouse: Bool = false, over app: String? = nil) {
   switch action {
   case .cascade: ask("cascade")
   case .fill: ask("fill")
@@ -52,7 +59,8 @@ func run(_ action: Action, over app: String? = nil) {
   case .press(let keyCode, let modifiers):
     // The keys go to the app in use. With the pointer over another one, they would do
     // something there that was not asked for.
-    if let app, app != NSWorkspace.shared.frontmostApplication?.bundleIdentifier { return }
+    let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    if byMouse, app == nil || app != front { return }
     ask("press", String(keyCode), String(modifiers))
   case .menu, .nothing: break
   case .app(let app):
@@ -125,7 +133,7 @@ if shortcuts.contains(where: { if case .button = $0.trigger { true } else { fals
     if let shortcut = shortcut(
       for: event.buttonNumber, modifiers(of: event), over: app, in: shortcuts)
     {
-      run(shortcut.action, over: app)
+      run(shortcut.action, byMouse: true, over: app)
     }
   }
   if monitor == nil { log("could not listen for the mouse buttons") }

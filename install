@@ -78,10 +78,6 @@ build_windows() {
 # code_hash APP: the hash that macOS knows this build by
 code_hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 
-# check_shortcuts FOLDER: whether the daemon in this folder can read the shortcuts file.
-# Shows the mistakes.
-check_shortcuts() { "$1/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" --check "${CONFIG}"; }
-
 # Puts the built app in place. Only now, so that a failed build leaves the old one.
 install_app() {
   local name="${1:?}"
@@ -183,18 +179,21 @@ main() {
     echo "shortstack: created ${CONFIG} from the example. Edit it and run \"shortstack apply\" again."
   fi
 
-  if up_to_date "Shortstack Daemon" "${BASE}/src/daemon"; then
-    check_shortcuts "${APPS}"
+  # Both apps are built before either is replaced, so that a build that fails leaves
+  # two that fit each other. The installed daemon only counts if Shortstack.app was
+  # built for it: another program could have put its own there.
+  local daemon="${APPS}" name
+  if up_to_date "Shortstack Daemon" "${BASE}/src/daemon" &&
+    [[ "$(code_hash "${APPS}/Shortstack Daemon.app")" == "$(cat "${APPS}/Shortstack.app/Contents/Resources/daemon-hash" 2>/dev/null)" ]]; then
     echo "shortstack: Shortstack Daemon.app is up to date"
   else
     build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon"
-    # Before anything is replaced: the daemon that is running goes with the old apps
-    check_shortcuts "${WORK}"
-    install_app "Shortstack Daemon"
+    daemon="${WORK}"
   fi
+  # Stops here, with the mistakes, if the shortcuts file has any
+  "${daemon}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" --check "${CONFIG}"
 
-  # After the daemon, because it is built for that one
-  printf '%s' "$(code_hash "${APPS}/Shortstack Daemon.app")" >"${WORK}/daemon-hash"
+  printf '%s' "$(code_hash "${daemon}/Shortstack Daemon.app")" >"${WORK}/daemon-hash"
   if [[ ! -s "${WORK}/daemon-hash" ]]; then
     echo "shortstack: cannot read the signature of Shortstack Daemon.app" >&2
     return 1
@@ -204,10 +203,12 @@ main() {
     echo "shortstack: Shortstack.app is up to date"
   else
     build_windows
-    install_app "Shortstack"
     echo "shortstack: macOS will ask to allow Shortstack the first time it is used"
   fi
 
+  for name in "Shortstack Daemon" "Shortstack"; do
+    if [[ -d "${WORK}/${name}.app" ]]; then install_app "${name}"; fi
+  done
   set_daemon_icon
   start_daemon
   set_menu_keys

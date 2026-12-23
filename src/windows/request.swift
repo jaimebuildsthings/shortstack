@@ -28,11 +28,19 @@ func nextRequest() -> (request: [String], problem: String?) {
   connection.resume()
   defer { connection.invalidate() }
 
-  var request: [String] = []
-  var problem: String?
-  let daemon = connection.synchronousRemoteObjectProxyWithErrorHandler {
-    problem = $0.localizedDescription
+  var answer: (request: [String], problem: String?) = ([], "the daemon did not answer")
+  let answered = DispatchSemaphore(value: 0)
+  let daemon = connection.remoteObjectProxyWithErrorHandler {
+    answer.problem = $0.localizedDescription
+    answered.signal()
   }
-  (daemon as? Requests)?.next { request = $0 }
-  return (request, problem ?? (request.isEmpty ? "the daemon asked for nothing" : nil))
+  (daemon as? Requests)?.next {
+    answer = ($0, $0.isEmpty ? "the daemon asked for nothing" : nil)
+    answered.signal()
+  }
+  // Another program could have taken the name, and never answer
+  guard answered.wait(timeout: .now() + 5) == .success else {
+    return ([], "the daemon did not answer")
+  }
+  return answer
 }

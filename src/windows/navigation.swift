@@ -37,7 +37,11 @@ func eventFlags(_ modifiers: Int) -> CGEventFlags {
 func press(_ keyCode: CGKeyCode, _ modifiers: Int) {
   for down in [true, false] {
     let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: down)
-    event?.flags = eventFlags(modifiers)
-    event?.post(tap: .cgSessionEventTap)
+    guard let event else { return }
+    // macOS marks the arrow keys with these two. Not the other flags that are set: those
+    // are the keys that the user still holds down.
+    let ofTheKey = event.flags.intersection([.maskNumericPad, .maskSecondaryFn])
+    event.flags = eventFlags(modifiers).union(ofTheKey)
+    event.post(tap: .cgSessionEventTap)
   }
 }
