@@ -3,7 +3,7 @@
 <img src="assets/icon.png" width="128" alt="The shortstack icon: three cascaded windows">
 
 Keyboard shortcuts and window management for macOS, for people who want to read the code
-that controls their windows. It is less than 900 lines of Swift, which you build yourself.
+that controls their windows. It is about 1,000 lines of Swift, which you build yourself.
 
 With one key combination or mouse button, you can:
 
