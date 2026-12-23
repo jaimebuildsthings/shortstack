@@ -1,0 +1,27 @@
+# Runs the unit tests. No third-party actions: only git and Swift, which the runner
+# already has.
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - name: Get the source
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}"
+          git checkout --quiet FETCH_HEAD
+      - name: Test the apps
+        run: swift test
+      - name: Test the scripts
+        run: |
+          tests/install
+          .github/scripts/test

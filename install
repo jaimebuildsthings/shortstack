@@ -14,36 +14,27 @@
 
 set -euo pipefail
 
-if [[ "$(uname)" != Darwin ]]; then
-  echo "shortstack: only for macOS" >&2
-  exit 1
-fi
-# Not "command -v swiftc": macOS has a placeholder of that name without them
-if ! xcode-select -p >/dev/null 2>&1; then
-  echo "shortstack: needs the Command Line Tools. Install them with: xcode-select --install" >&2
-  exit 1
-fi
-
-BASE="$(cd "$(dirname "$0")" && pwd)"
+BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPS="${HOME:?}/Applications"
 CONFIG="${HOME}/.config/shortstack/shortcuts"
 # Drawn by assets/icon.swift
 ICON="${BASE}/assets/Shortstack.icns"
 AGENT_LABEL=shortstack.daemon
 AGENT="${HOME}/Library/LaunchAgents/${AGENT_LABEL}.plist"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/shortstack.XXXXXX")"
-trap 'rm -rf "${WORK:?}"' EXIT
+# A folder for the build, made by main
+WORK=""
 
 # up_to_date NAME SOURCE: whether the installed app was built from this source
-# and has this icon
+# folder and has this icon
 up_to_date() {
   local app="${APPS}/$1.app"
-  cmp -s "$2" "${app}/Contents/Resources/$(basename "$2")" &&
+  diff -rq -x .DS_Store "$2" "${app}/Contents/Resources/src" >/dev/null 2>&1 &&
     cmp -s "${ICON}" "${app}/Contents/Resources/$(basename "${ICON}")" &&
     [[ "$(codesign -dv "${app}" 2>&1)" == *flags=*runtime* ]]
 }
 
-# build NAME IDENTIFIER SOURCE: builds the app in the work folder
+# build NAME IDENTIFIER SOURCE: builds the app from the source folder in the work
+# folder
 build() {
   local name="$1" identifier="$2" source="$3"
   local new="${WORK}/${name}.app"
@@ -52,9 +43,9 @@ build() {
   mkdir -p "${new}/Contents/MacOS" "${new}/Contents/Resources"
   # The binary has the name of the app, because macOS shows it when it reports an
   # app that runs in the background
-  swiftc -O -module-cache-path "${WORK}/cache" -o "${new}/Contents/MacOS/${name}" "${source}"
+  swiftc -O -module-cache-path "${WORK}/cache" -o "${new}/Contents/MacOS/${name}" "${source}"/*.swift
   # Kept to tell when the source has changed
-  cp "${source}" "${new}/Contents/Resources/"
+  cp -R "${source}" "${new}/Contents/Resources/src"
   cp "${ICON}" "${new}/Contents/Resources/"
 
   plutil -create xml1 "${plist}"
@@ -80,6 +71,25 @@ install_app() {
   rm -rf "${APPS:?}/${name}.app"
   mv "${WORK}/${name}.app" "${APPS}/${name}.app"
   echo "shortstack: built ${APPS}/${name}.app"
+}
+
+# Gives the program inside Shortstack Daemon.app the icon of the app. System Settings
+# > Login Items lists what launchd starts, which is that program and not the app, and
+# would show the icon of a command. launchd's own setting for this,
+# AssociatedBundleIdentifiers, needs a paid developer signature. Done after signing:
+# codesign refuses a file that has an icon of its own.
+set_daemon_icon() {
+  local program="${APPS}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" result
+  result="$(osascript -l JavaScript - "${ICON}" "${program}" <<'JS'
+ObjC.import("AppKit")
+function run([icon, file]) {
+  const image = $.NSImage.alloc.initWithContentsOfFile(icon)
+  return $.NSWorkspace.sharedWorkspace.setIconForFileOptions(image, file, 0)
+}
+JS
+  )" || true
+  # Only looks: the shortcuts work without it
+  [[ "${result}" == true ]] || echo "shortstack: could not set the icon of Shortstack Daemon" >&2
 }
 
 # Starts Shortstack Daemon.app again, so that it reads the shortcuts file, and at every login
@@ -134,28 +144,46 @@ set_menu_keys() {
   done <"${CONFIG}"
 }
 
-if [[ ! -e "${CONFIG}" ]]; then
-  mkdir -p "$(dirname "${CONFIG}")"
-  cp "${BASE}/shortcuts.example" "${CONFIG}"
-  echo "shortstack: created ${CONFIG} from the example. Edit it and run \"shortstack apply\" again."
-fi
+main() {
+  if [[ "$(uname)" != Darwin ]]; then
+    echo "shortstack: only for macOS" >&2
+    exit 1
+  fi
+  # Not "command -v swiftc": macOS has a placeholder of that name without them
+  if ! xcode-select -p >/dev/null 2>&1; then
+    echo "shortstack: needs the Command Line Tools. Install them with: xcode-select --install" >&2
+    exit 1
+  fi
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/shortstack.XXXXXX")"
+  trap 'rm -rf "${WORK:?}"' EXIT
 
-if up_to_date "Shortstack" "${BASE}/src/windows.swift"; then
-  echo "shortstack: Shortstack.app is up to date"
-else
-  build Shortstack shortstack.windows "${BASE}/src/windows.swift"
-  install_app "Shortstack"
-  echo "shortstack: macOS will ask to allow Shortstack the first time it is used"
-fi
+  if [[ ! -e "${CONFIG}" ]]; then
+    mkdir -p "$(dirname "${CONFIG}")"
+    cp "${BASE}/shortcuts.example" "${CONFIG}"
+    echo "shortstack: created ${CONFIG} from the example. Edit it and run \"shortstack apply\" again."
+  fi
 
-if up_to_date "Shortstack Daemon" "${BASE}/src/daemon.swift"; then
-  echo "shortstack: Shortstack Daemon.app is up to date"
-else
-  build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon.swift"
-  install_app "Shortstack Daemon"
-fi
+  if up_to_date "Shortstack" "${BASE}/src/windows"; then
+    echo "shortstack: Shortstack.app is up to date"
+  else
+    build Shortstack shortstack.windows "${BASE}/src/windows"
+    install_app "Shortstack"
+    echo "shortstack: macOS will ask to allow Shortstack the first time it is used"
+  fi
 
-# Stops here, with the mistakes, if the shortcuts file has any
-"${APPS}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" --check "${CONFIG}"
-start_daemon
-set_menu_keys
+  if up_to_date "Shortstack Daemon" "${BASE}/src/daemon"; then
+    echo "shortstack: Shortstack Daemon.app is up to date"
+  else
+    build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon"
+    install_app "Shortstack Daemon"
+  fi
+
+  # Stops here, with the mistakes, if the shortcuts file has any
+  "${APPS}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" --check "${CONFIG}"
+  set_daemon_icon
+  start_daemon
+  set_menu_keys
+}
+
+# Only defines the functions when the tests load this file
+[[ "${BASH_SOURCE[0]}" != "$0" ]] || main "$@"

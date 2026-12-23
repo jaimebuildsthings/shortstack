@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Tests how the install script reads the menu items of the shortcuts file, with a stub
+# in place of the command that changes the settings. Run from anywhere: tests/install
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=install
+source "${here}/../install"
+
+failures=0
+# check NAME EXPECTED SHORTCUTS: compares the name and the keys of each menu item
+check() {
+  local actual
+  actual="$(
+    # Prints the last two arguments, instead of changing the settings of this Mac
+    defaults() { printf '%s=%s\n' "${@: -2:1}" "${@: -1}" >&3; }
+    CONFIG=/dev/stdin
+    set_menu_keys 3>&1 >/dev/null <<<"$3"
+  )"
+  if [[ "$2" != "${actual}" ]]; then
+    printf 'FAIL %s\n  expected: %q\n  actual:   %q\n' "$1" "$2" "${actual}"
+    failures=$((failures + 1))
+  fi
+}
+
+check "a menu item with spaces" '"Move to Trash"="^~m"' '  ^~m  |  menu   Move to Trash  '
+check "return and space become their characters" $'"Zoom"="@↩"\n"Fill"="@ "' \
+  $'@return | menu Zoom\n@space | menu Fill'
+check "comments and other actions are left out" "" $'# ^~m | menu Zoom\n^~c | cascade'
+
+if ((failures)); then
+  echo "${failures} failed"
+  exit 1
+fi
+echo "all passed"
