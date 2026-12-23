@@ -3,15 +3,17 @@
 <img src="assets/icon.png" width="128" alt="The shortstack icon: three cascaded windows">
 
 Keyboard shortcuts and window management for macOS, for people who want to read the code
-that controls their windows. It is less than 700 lines of Swift, which you build yourself.
+that controls their windows. It is less than 900 lines of Swift, which you build yourself.
 
-With one key combination, you can:
+With one key combination or mouse button, you can:
 
 - Open an app, or switch to it.
 - Cascade the windows of each display, as large as the display allows.
 - Bring the first, second or third window of the cascade to the front.
 - Make the window in use fill its display, and put it back.
 - Move the window in use to another display.
+- Go back and forward with the side buttons of a mouse, in Safari and Finder too.
+- Give a mouse button other keys in one app, such as those that switch tabs.
 - Choose a menu item, such as **Window > Zoom**.
 
 The install script compiles the source on your Mac with Apple's own tools, so what runs
@@ -79,7 +81,20 @@ cd shortstack
 
    If a line has a mistake, the command shows it and stops.
 
-[Shortcuts](docs/shortcuts.md) lists every key and action.
+### Use the buttons of your mouse
+
+The side buttons and the thumb button of a mouse such as the Logitech MX Master 3S work
+without the software of its maker. Add these lines to the same file:
+
+```text
+mouse3 | back
+mouse4 | forward
+mouse5 | mission control
+```
+
+A button can also do [something else in one app](docs/shortcuts.md#one-app-only).
+
+[Shortcuts](docs/shortcuts.md) lists every key, mouse button and action.
 
 ## Update
 

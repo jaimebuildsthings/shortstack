@@ -2,8 +2,9 @@
 // action of the one that is pressed. Runs in the background from login on.
 // Built into ~/Applications/Shortstack Daemon.app by the install script.
 //
-// It needs no permission: macOS only tells it about the keys it registers. Moving
-// windows is left to Shortstack.app, which it starts when needed.
+// It needs no permission: macOS only tells it about the keys it registers, and about
+// clicks. Moving windows, going back and pressing keys are left to Shortstack.app, which
+// it starts when needed.
 // Problems are written to ~/Library/Logs/Shortstack Daemon.log.
 
 import AppKit
@@ -29,16 +30,26 @@ func open(_ url: URL, arguments: [String]? = nil) {
   }
 }
 
-func run(_ action: Action) {
+/// Runs the action. The app is the one under the pointer, for a mouse button.
+func run(_ action: Action, over app: String? = nil) {
   // Installed next to this app
   let windows = Bundle.main.bundleURL.deletingLastPathComponent()
     .appendingPathComponent("Shortstack.app")
   switch action {
   case .cascade: open(windows, arguments: [])
   case .fill: open(windows, arguments: ["fill"])
+  case .back: if let app, needsSwipe(app) { open(windows, arguments: ["back"]) }
+  case .forward: if let app, needsSwipe(app) { open(windows, arguments: ["forward"]) }
+  case .missionControl:
+    open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
   case .display(let side): open(windows, arguments: ["display", side])
   case .window(let number): open(windows, arguments: [String(number)])
-  case .menu: break
+  case .press(let keyCode, let modifiers):
+    // The keys go to the app in use. With the pointer over another one, they would do
+    // something there that was not asked for.
+    if let app, app != NSWorkspace.shared.frontmostApplication?.bundleIdentifier { return }
+    open(windows, arguments: ["press", String(keyCode), String(modifiers)])
+  case .menu, .nothing: break
   case .app(let app):
     let url =
       app.contains("/")
@@ -83,13 +94,35 @@ InstallEventHandler(
   }, 1, &pressed, nil, nil)
 
 for (index, shortcut) in shortcuts.enumerated() {
+  guard case .key(let keyCode) = shortcut.trigger else { continue }
   var reference: EventHotKeyRef?
   // "SHST", to tell these keys from those of other apps
   let id = EventHotKeyID(signature: 0x5348_5354, id: UInt32(index))
   let status = RegisterEventHotKey(
-    UInt32(shortcut.keyCode), UInt32(shortcut.modifiers), id, GetApplicationEventTarget(), 0,
+    UInt32(keyCode), UInt32(shortcut.modifiers), id, GetApplicationEventTarget(), 0,
     &reference)
   if status != noErr { log("could not register the keys (\(status)): \(shortcut.line)") }
+}
+
+/// The modifier keys of an event, as the shortcuts have them
+func modifiers(of event: NSEvent) -> Int {
+  let flags: [(NSEvent.ModifierFlags, Int)] = [
+    (.control, controlKey), (.option, optionKey), (.command, cmdKey), (.shift, shiftKey),
+  ]
+  return flags.reduce(0) { event.modifierFlags.contains($1.0) ? $0 | $1.1 : $0 }
+}
+
+if shortcuts.contains(where: { if case .button = $0.trigger { true } else { false } }) {
+  // Only listens: the app under the pointer gets the click as well
+  let monitor = NSEvent.addGlobalMonitorForEvents(matching: .otherMouseDown) { event in
+    let app = appUnderPointer()
+    if let shortcut = shortcut(
+      for: event.buttonNumber, modifiers(of: event), over: app, in: shortcuts)
+    {
+      run(shortcut.action, over: app)
+    }
+  }
+  if monitor == nil { log("could not listen for the mouse buttons") }
 }
 
 NSApplication.shared.run()

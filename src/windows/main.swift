@@ -4,6 +4,8 @@
 // puts it back where it was if it already is.
 // Started with "display" and "left", "right", "up", "down" or "next", it moves the
 // window in use to the display on that side, or to the next one.
+// Started with "back" or "forward", it goes there in the app under the pointer.
+// Started with "press", a key code and modifiers, it presses those keys.
 // Built into ~/Applications/Shortstack.app by the install script, and started
 // by Shortstack Daemon.app when a shortcut for "cascade" or "window N" is pressed.
 //
@@ -260,6 +262,18 @@ func moveToDisplay(_ side: String) -> Bool {
   return moved
 }
 
+/// Sends events to another app, if macOS allows it
+func send(_ name: String, _ events: () -> Void) -> Bool {
+  guard CGPreflightPostEventAccess() else {
+    report.append("\(name): not allowed to send it")
+    refused = true
+    return false
+  }
+  events()
+  report.append("\(name): sent")
+  return true
+}
+
 /// Puts the app in front. Returns how, for the log.
 func activate(_ app: NSRunningApplication, _ element: AXUIElement) -> String {
   // Asked this way, macOS only brings the main window of the app forward. It may
@@ -318,6 +332,15 @@ let number = CommandLine.arguments.dropFirst().compactMap { Int($0) }.first
 let done: Bool
 if CommandLine.arguments.contains("fill") {
   done = fill()
+} else if CommandLine.arguments.contains("back") {
+  done = send("back") { swipe(back: true) }
+} else if CommandLine.arguments.contains("forward") {
+  done = send("forward") { swipe(back: false) }
+} else if CommandLine.arguments.dropFirst().first == "press",
+  let keyCode = CommandLine.arguments.dropFirst(2).first.flatMap(CGKeyCode.init),
+  let modifiers = CommandLine.arguments.dropFirst(3).first.flatMap({ Int($0) })
+{
+  done = send("press") { press(keyCode, modifiers) }
 } else if let side = CommandLine.arguments.firstIndex(of: "display"),
   CommandLine.arguments.indices.contains(side + 1)
 {
@@ -333,7 +356,7 @@ if CommandLine.arguments.contains("fill") {
 var failed: String?
 if !done {
   if refused || !AXIsProcessTrusted() {
-    failed = "Shortstack is not allowed to move windows"
+    failed = "Shortstack is not allowed to control other apps"
   } else {
     NSSound.beep()
   }

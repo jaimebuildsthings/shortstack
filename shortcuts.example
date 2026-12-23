@@ -3,7 +3,8 @@
 # keys | action
 #
 # Keys: ^ control, ~ option, @ command, $ shift, then a letter, a digit,
-# "return", "space", "left", "right", "up" or "down".
+# "return", "space", "tab", "escape", "[", "]", "left", "right", "up" or "down".
+# Or a mouse button, from "mouse2", the wheel, on. Those need no ^, ~, @ or $.
 #
 # Actions:
 #   com.apple.Safari     open the app with this bundle identifier, or switch to it
@@ -16,6 +17,11 @@
 #   next display         move it to the next display, whichever side that is on
 #   window 2             bring the second window of the cascade on the display in
 #                        use to the front, counted from the one at the top left
+#   back                 go back in the app under the pointer. Only for mouse3
+#   forward              go forward. Only for mouse4
+#   mission control      show all windows
+#   press @$[            press these keys in the app in use
+#   nothing              do nothing, in an app where the button would do something
 #   menu Zoom            give this menu item the keys, in every app that has it
 #
 # To find a bundle identifier: osascript -e 'id of app "Safari"'
@@ -39,6 +45,14 @@
 ^~right | display right
 ^~up | display up
 ^~down | display down
+
+# The side buttons of a mouse, and the thumb button of an MX Master
+# mouse3 | back
+# mouse4 | forward
+# mouse5 | mission control
+
+# A mouse button can do something else in one app
+# mouse3 | cascade | in com.apple.finder
 
 # A key for a menu item, here Window > Zoom
 # ^~m | menu Zoom
