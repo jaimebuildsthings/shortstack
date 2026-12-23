@@ -9,8 +9,9 @@
 # - Menu items in the shortcuts file get their keys.
 #
 # Run it again after changing the shortcuts file or updating shortstack. An app is
-# rebuilt only when its source or its icon changes, because macOS takes a rebuilt
-# app for a new one, and asks for its permission again.
+# rebuilt only when its source or its icon changes, and Shortstack.app also when the
+# daemon does, because macOS takes a rebuilt app for a new one, and asks for its
+# permission again.
 
 set -euo pipefail
 
@@ -33,19 +34,21 @@ up_to_date() {
     [[ "$(codesign -dv "${app}" 2>&1)" == *flags=*runtime* ]]
 }
 
-# build NAME IDENTIFIER SOURCE: builds the app from the source folder in the work
-# folder
+# build NAME IDENTIFIER SOURCE [OPTION...]: builds the app from the source folder in
+# the work folder, with these options for swiftc
 build() {
   local name="$1" identifier="$2" source="$3"
+  shift 3
   local new="${WORK}/${name}.app"
   local plist="${new}/Contents/Info.plist"
 
   mkdir -p "${new}/Contents/MacOS" "${new}/Contents/Resources"
   # The binary has the name of the app, because macOS shows it when it reports an
   # app that runs in the background
-  swiftc -O -module-cache-path "${WORK}/cache" -o "${new}/Contents/MacOS/${name}" "${source}"/*.swift
-  # Kept to tell when the source has changed
+  swiftc -O -module-cache-path "${WORK}/cache" -o "${new}/Contents/MacOS/${name}" "${source}"/*.swift "$@"
+  # Kept to tell when the source or the daemon has changed
   cp -R "${source}" "${new}/Contents/Resources/src"
+  if [[ -e "${WORK}/daemon-hash" ]]; then cp "${WORK}/daemon-hash" "${new}/Contents/Resources/"; fi
   cp "${ICON}" "${new}/Contents/Resources/"
 
   plutil -create xml1 "${plist}"
@@ -63,6 +66,17 @@ build() {
     return 1
   fi
 }
+
+# build_windows: builds Shortstack.app so that it only listens to the installed daemon,
+# whose code hash is in ${WORK}/daemon-hash. The hash goes into the program, because the
+# permission is for the program: nobody can change it and keep the permission.
+build_windows() {
+  build Shortstack shortstack.windows "${BASE}/src/windows" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __daemon -Xlinker "${WORK}/daemon-hash"
+}
+
+# code_hash APP: the hash that macOS knows this build by
+code_hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 
 # Puts the built app in place. Only now, so that a failed build leaves the old one.
 install_app() {
@@ -102,6 +116,8 @@ start_daemon() {
   plutil -insert ProgramArguments -array "${plist}"
   plutil -insert ProgramArguments.0 -string "${APPS}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" "${plist}"
   plutil -insert RunAtLoad -bool true "${plist}"
+  # The name by which Shortstack.app reaches it
+  plutil -insert MachServices -json "{\"${AGENT_LABEL}\":true}" "${plist}"
   # Start it again if it crashes, but not if it quits for lack of a shortcuts file
   plutil -insert KeepAlive -json '{"SuccessfulExit":false}' "${plist}"
   # Shortcuts only exist where there is a screen
@@ -163,23 +179,36 @@ main() {
     echo "shortstack: created ${CONFIG} from the example. Edit it and run \"shortstack apply\" again."
   fi
 
-  if up_to_date "Shortstack" "${BASE}/src/windows"; then
-    echo "shortstack: Shortstack.app is up to date"
-  else
-    build Shortstack shortstack.windows "${BASE}/src/windows"
-    install_app "Shortstack"
-    echo "shortstack: macOS will ask to allow Shortstack the first time it is used"
-  fi
-
-  if up_to_date "Shortstack Daemon" "${BASE}/src/daemon"; then
+  # Both apps are built before either is replaced, so that a build that fails leaves
+  # two that fit each other. The installed daemon only counts if Shortstack.app was
+  # built for it: another program could have put its own there.
+  local daemon="${APPS}" name
+  if up_to_date "Shortstack Daemon" "${BASE}/src/daemon" &&
+    [[ "$(code_hash "${APPS}/Shortstack Daemon.app")" == "$(cat "${APPS}/Shortstack.app/Contents/Resources/daemon-hash" 2>/dev/null)" ]]; then
     echo "shortstack: Shortstack Daemon.app is up to date"
   else
     build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon"
-    install_app "Shortstack Daemon"
+    daemon="${WORK}"
+  fi
+  # Stops here, with the mistakes, if the shortcuts file has any
+  "${daemon}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" --check "${CONFIG}"
+
+  printf '%s' "$(code_hash "${daemon}/Shortstack Daemon.app")" >"${WORK}/daemon-hash"
+  if [[ ! -s "${WORK}/daemon-hash" ]]; then
+    echo "shortstack: cannot read the signature of Shortstack Daemon.app" >&2
+    return 1
+  fi
+  if up_to_date "Shortstack" "${BASE}/src/windows" &&
+    cmp -s "${WORK}/daemon-hash" "${APPS}/Shortstack.app/Contents/Resources/daemon-hash"; then
+    echo "shortstack: Shortstack.app is up to date"
+  else
+    build_windows
+    echo "shortstack: macOS will ask to allow Shortstack the first time it is used"
   fi
 
-  # Stops here, with the mistakes, if the shortcuts file has any
-  "${APPS}/Shortstack Daemon.app/Contents/MacOS/Shortstack Daemon" --check "${CONFIG}"
+  for name in "Shortstack Daemon" "Shortstack"; do
+    if [[ -d "${WORK}/${name}.app" ]]; then install_app "${name}"; fi
+  done
   set_daemon_icon
   start_daemon
   set_menu_keys

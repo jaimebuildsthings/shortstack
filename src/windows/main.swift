@@ -1,11 +1,16 @@
-// Cascades the windows of every visible app, each on the display it is on, then quits.
-// Started with a number, it brings that window of the cascade to the front instead.
-// Started with "fill", it makes the window in use as large as its display allows, or
-// puts it back where it was if it already is.
-// Started with "display" and "left", "right", "up", "down" or "next", it moves the
-// window in use to the display on that side, or to the next one.
-// Built into ~/Applications/Shortstack.app by the install script, and started
-// by Shortstack Daemon.app when a shortcut for "cascade" or "window N" is pressed.
+// Does one thing for Shortstack Daemon.app, which starts it when a shortcut is pressed,
+// and then quits. It asks the daemon what:
+//
+// - cascade: cascades the windows of every visible app, each on the display it is on.
+// - window N: brings that window of the cascade to the front.
+// - fill: makes the window in use as large as its display allows, or puts it back where
+//   it was if it already is.
+// - display left, right, up, down or next: moves the window in use to the display on
+//   that side, or to the next one.
+// - back or forward: goes there in the app under the pointer.
+// - press, a key code and modifiers: presses those keys.
+//
+// Built into ~/Applications/Shortstack.app by the install script.
 //
 // This is the only part of shortstack that needs permission to control other apps.
 // What happened to each app is written to ~/Library/Logs/Shortstack.log.
@@ -260,6 +265,18 @@ func moveToDisplay(_ side: String) -> Bool {
   return moved
 }
 
+/// Sends events to another app, if macOS allows it
+func send(_ name: String, _ events: () -> Void) -> Bool {
+  guard CGPreflightPostEventAccess() else {
+    report.append("\(name): not allowed to send it")
+    refused = true
+    return false
+  }
+  events()
+  report.append("\(name): sent")
+  return true
+}
+
 /// Puts the app in front. Returns how, for the log.
 func activate(_ app: NSRunningApplication, _ element: AXUIElement) -> String {
   // Asked this way, macOS only brings the main window of the app forward. It may
@@ -313,35 +330,52 @@ func raise(_ number: Int) -> Bool {
 
 NSApplication.shared.setActivationPolicy(.accessory)
 
-// With a number, brings that window of the cascade to the front
-let number = CommandLine.arguments.dropFirst().compactMap { Int($0) }.first
-let done: Bool
-if CommandLine.arguments.contains("fill") {
-  done = fill()
-} else if let side = CommandLine.arguments.firstIndex(of: "display"),
-  CommandLine.arguments.indices.contains(side + 1)
-{
-  done = moveToDisplay(CommandLine.arguments[side + 1])
-} else if let number {
-  done = raise(number)
-} else {
-  let placed = cascade()
-  report.append("cascaded \(placed) windows")
-  done = placed > 0
+/// Does what is asked. Returns whether it worked.
+func perform(_ request: [String]) -> Bool {
+  let values = request.dropFirst().map { $0 }
+  switch (request.first, values.count) {
+  case ("cascade", 0):
+    let placed = cascade()
+    report.append("cascaded \(placed) windows")
+    return placed > 0
+  case ("window", 1): return Int(values[0]).map(raise) ?? false
+  case ("fill", 0): return fill()
+  case ("display", 1): return moveToDisplay(values[0])
+  case ("back", 0): return send("back") { swipe(back: true) }
+  case ("forward", 0): return send("forward") { swipe(back: false) }
+  case ("press", 2):
+    guard let keyCode = CGKeyCode(values[0]), let modifiers = Int(values[1]) else { return false }
+    return send("press") { press(keyCode, modifiers) }
+  default:
+    report.append("unknown request: \(request)")
+    return false
+  }
 }
+
+func writeReport() {
+  let log = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/Shortstack.log")
+  try? (report.joined(separator: "\n") + "\n").write(to: log, atomically: true, encoding: .utf8)
+}
+
+let (request, problem) = nextRequest()
+if let problem {
+  report.append("nothing done: \(problem)")
+  writeReport()
+  exit(1)
+}
+let done = perform(request)
 // Nothing to do is not worth an alert, missing permission is
 var failed: String?
 if !done {
   if refused || !AXIsProcessTrusted() {
-    failed = "Shortstack is not allowed to move windows"
+    failed = "Shortstack is not allowed to control other apps"
   } else {
     NSSound.beep()
   }
 }
 
-let log = FileManager.default.homeDirectoryForCurrentUser
-  .appendingPathComponent("Library/Logs/Shortstack.log")
-try? (report.joined(separator: "\n") + "\n").write(to: log, atomically: true, encoding: .utf8)
+writeReport()
 
 if let failed {
   if !AXIsProcessTrusted() {

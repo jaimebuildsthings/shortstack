@@ -16,9 +16,10 @@ A workflow runs them on each pull request.
 
 Code that talks to macOS, such as moving a window or registering a key, has no tests. To
 try it, build and start the apps with `./install`. This replaces the apps you have
-installed, and a change in `src/windows` means that you
+installed, and a change in `src/` means that you
 [renew the permission](docs/permission.md#renew-the-permission-after-an-update). To go back
-to the version from Homebrew, run `shortstack apply`.
+to the version from Homebrew, run `shortstack apply`. Until then, run `./install` after you
+edit your shortcuts: `shortstack apply` replaces your build.
 
 ## Name commits and pull requests
 
