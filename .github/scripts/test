@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Tests the parts of the release and lint scripts that need no network, with a stub
-# gh where they call GitHub. Run from anywhere: .github/scripts/test
+# Tests the release and lint scripts without the network: with a stub gh where they
+# call GitHub, and a whole release against a tap in a local folder. Run from anywhere: .github/scripts/test
 
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.github/scripts/release
 source "${here}/release"
+# Both scripts have a main; keep the release one as release_main.
+eval "release_$(declare -f main)"
 # shellcheck source=.github/scripts/lint-commits
 source "${here}/lint-commits"
 
@@ -60,6 +62,143 @@ check "a scope and a breaking change" ok "$(verdict 'feat(cli)!: add x')"
 check "an unknown type" refused "$(verdict 'feature: add x')"
 check "no space after the colon" refused "$(verdict 'fix:x')"
 check "no summary" refused "$(verdict 'fix: ')"
+
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/release-test.XXXXXX")"
+trap 'rm -rf "${scratch}"' EXIT
+
+# render_formula and installed_by: the formula reads back as the release it installs
+sha=0123456789abcdef0123456789abcdef01234567
+echo apps >"${scratch}/apps.tar.gz"
+rendered="$(render_formula 1.2.3 "${sha}" "${scratch}/apps.tar.gz" <"${here}/../formula/shortstack.rb")"
+check "no placeholder is left" "" "$(grep -o '{{[a-z0-9_]*}}' <<<"${rendered}" || true)"
+check "the apps are of the tag" \
+  "https://github.com/jaimebuildsthings/shortstack/releases/download/v1.2.3/shortstack-1.2.3-aarch64-apple-darwin.tar.gz" \
+  "$(sed -nE 's/^ *url "(https:[^"]*releases[^"]*)"$/\1/p' <<<"${rendered}")"
+check "Intel builds the tagged commit" "v1.2.3 ${sha}" \
+  "$(sed -nE 's/^ *(tag|revision): *"([^"]*)",?$/\2/p' <<<"${rendered}" | paste -sd ' ' -)"
+check "the rendered formula names its release" "1.2.3 ${sha}" "$(installed_by <<<"${rendered}")"
+check "a formula that built from source names its release" "0.2.2 ${sha}" \
+  "$(installed_by <<<"      tag:      \"v0.2.2\",
+      revision: \"${sha}\"")"
+check "a release comment in another form is an error" error \
+  "$(installed_by <<<"# release: 1.2.3 ${sha}" || echo error)"
+check "a tag without a revision is an error" error \
+  "$(installed_by <<<'      tag:      "v1.2.3",' || echo error)"
+
+# main: a whole release, with gh answering from files in ${scratch}/github and
+# the tap a git repo in ${scratch}/tap.git. Its own git config, so that no
+# signing or hook of the machine's takes part.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+calls="${scratch}/calls"
+# shellcheck disable=SC2329 # main calls it
+gh() {
+  local arg pattern="" into=""
+  echo "$*" >>"${calls}"
+  case "$*" in
+    "api repos/o/r/compare/"*--paginate*) echo "feat: ship the apps" ;;
+    "api repos/o/r/compare/"*) echo ahead ;;
+    "api repos/o/r/git/ref/tags/"*)
+      if [[ -f "${scratch}/github/tagged" ]]; then
+        echo "commit $(cat "${scratch}/github/tagged")"
+      else
+        echo '{"message":"Not Found"}'
+        return 1
+      fi
+      ;;
+    "api repos/o/r/contents/.github/formula/shortstack.rb?ref="*) cat "${here}/../formula/shortstack.rb" ;;
+    "release create "* | "release upload "*)
+      for arg; do if [[ -f "${arg}" ]]; then cp "${arg}" "${scratch}/github/assets/"; fi; done
+      ;;
+    "release view "*) (cd "${scratch}/github/assets" && printf '%s\n' *) ;;
+    "release download "*)
+      while (($#)); do
+        case "$1" in
+          --pattern) pattern="$2" ;;
+          --dir) into="$2" ;;
+        esac
+        shift
+      done
+      cp "${scratch}/github/assets/${pattern}" "${into}/"
+      ;;
+    *)
+      echo "unexpected: gh $*" >&2
+      return 1
+      ;;
+  esac
+}
+old="0000000000000000000000000000000000000001"
+new="0000000000000000000000000000000000000002"
+# setup [with-apps] puts the tap at v1.1.0 with nothing released since, and gives
+# this run its apps, if asked to
+setup() {
+  rm -rf "${scratch}/tap.git" "${scratch}/seed" "${scratch}/github" "${scratch}/run" "${calls}"
+  mkdir -p "${scratch}/seed/Formula" "${scratch}/github/assets" "${scratch}/run"
+  printf '  url "x.git",\n      tag:      "v1.1.0",\n      revision: "%s"\n' "${old}" \
+    >"${scratch}/seed/Formula/shortstack.rb"
+  git init --quiet --bare --initial-branch=main "${scratch}/tap.git"
+  git -C "${scratch}/seed" init --quiet --initial-branch=main
+  git -C "${scratch}/seed" add Formula/shortstack.rb
+  git -C "${scratch}/seed" -c user.name=t -c user.email=t@t commit --quiet -m seed
+  git -C "${scratch}/seed" push --quiet "${scratch}/tap.git" main
+  if [[ "${1:-}" == with-apps ]]; then echo apps >"${scratch}/run/apps.tar.gz"; fi
+}
+# release runs a release of ${new} and prints its exit status
+release() {
+  local status
+  set +e
+  (
+    set -e
+    GITHUB_REPOSITORY=o/r GITHUB_SHA="${new}" GITHUB_REF=refs/heads/main \
+      TAP_REMOTE="${scratch}/tap.git" PACKAGE="${scratch}/run/apps.tar.gz" RUNNER_TEMP="${scratch}" release_main
+  ) >"${scratch}/out" 2>&1
+  status=$?
+  set -e
+  echo "${status}"
+}
+tap_formula() { git --git-dir="${scratch}/tap.git" show main:Formula/shortstack.rb; }
+tap_sha256() { tap_formula | sed -nE 's/^ *sha256 "([0-9a-f]{64})"$/\1/p' | paste -sd ' ' -; }
+asset=shortstack-1.2.0-aarch64-apple-darwin.tar.gz
+
+setup with-apps
+check "a release succeeds" 0 "$(release)"
+check "it attaches the apps" "${asset}" "$(cd "${scratch}/github/assets" && echo *)"
+check "it attaches them as it publishes" \
+  "release create v1.2.0 --repo o/r --target ${new} --title v1.2.0 --generate-notes ${asset}" \
+  "$(grep '^release create' "${calls}" | sed 's| /.*/| |')"
+check "the tap installs the new release" "1.2.0 ${new}" "$(tap_formula | installed_by)"
+check "the tap has the sha256 of the published apps" \
+  "$(sha256_of "${scratch}/github/assets/${asset}")" "$(tap_sha256)"
+
+setup
+check "a release without its apps fails" 1 "$(release)"
+check "and leaves the tap as it was" "1.1.0 ${old}" "$(tap_formula | installed_by)"
+
+# A run that tagged this commit and failed before attaching the apps: the
+# rerun attaches them, and makes no second release.
+setup with-apps
+echo "${new}" >"${scratch}/github/tagged"
+check "a rerun succeeds" 0 "$(release)"
+check "a rerun makes no release" "" "$(grep '^release create' "${calls}" || true)"
+check "a rerun uploads the missing apps" "release upload v1.2.0 --repo o/r ${asset}" \
+  "$(grep '^release upload' "${calls}" | sed 's| /.*/| |')"
+
+# One that failed after attaching them, before the tap: the rerun keeps the
+# apps already published.
+setup with-apps
+echo "${new}" >"${scratch}/github/tagged"
+echo "uploaded before" >"${scratch}/github/assets/${asset}"
+check "a later rerun succeeds" 0 "$(release)"
+check "a later rerun uploads nothing" "" "$(grep '^release upload' "${calls}" || true)"
+check "a later rerun keeps the apps already published" \
+  "$(sha256_of "${scratch}/github/assets/${asset}")" "$(tap_sha256)"
+
+# The tag is on an earlier commit than the one this run built, and lacks its
+# apps: those of this run are of another commit, so they cannot stand in.
+setup with-apps
+echo 0000000000000000000000000000000000000003 >"${scratch}/github/tagged"
+check "a rerun cannot attach apps of another commit" 1 "$(release)"
+check "and leaves the tap as it was" "1.1.0 ${old}" "$(tap_formula | installed_by)"
+unset -f gh
 
 if ((failures)); then
   echo "${failures} failed"

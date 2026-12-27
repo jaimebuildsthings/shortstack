@@ -24,7 +24,7 @@ The first time you use one of these actions, an alert offers to open System Sett
 ## Renew the permission after an update
 
 The permission belongs to the exact build. After an update that changed the source of
-either app or the icon, `shortstack apply` rebuilds Shortstack, and macOS asks again.
+either app or the icon, `shortstack apply` installs another build, and macOS asks again.
 
 1. On the same page of System Settings, select **Shortstack** and then the **-** button.
 2. Add the app again, as [above](#give-the-permission).

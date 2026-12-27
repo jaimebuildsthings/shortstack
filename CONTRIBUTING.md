@@ -38,11 +38,18 @@ The type decides the next version:
 
 ## Release
 
-Each merge to `main` starts a workflow that reads the commits since the last release. If
-they call for a release, it tags one and updates the formula in
-[homebrew-shortstack](https://github.com/jaimebuildsthings/homebrew-shortstack).
+Each merge to `main` runs the tests, and then a job that reads the commits since the last
+release. If they call for a release, it:
+
+1. Tags the commit and publishes the release, with the apps for Apple silicon attached.
+   `.github/scripts/package` builds them from that commit.
+2. Updates the formula in
+   [homebrew-shortstack](https://github.com/jaimebuildsthings/homebrew-shortstack), with
+   the sha256 of the apps.
 
 - To change the formula, edit `.github/formula/shortstack.rb` here, not in the tap.
 - The last release is the one that the formula in the tap installs. A tag alone does not
   make a release.
-- If a run tags a release and then fails, run the workflow again to finish it.
+- If the job tags a release and then fails, run the failed job again to finish it.
+- `brew install --HEAD shortstack` installs the source of `main`, and `shortstack apply`
+  then builds it.

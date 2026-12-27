@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds and installs shortstack, using only tools that come with macOS and its
-# Command Line Tools:
+# Installs shortstack. Builds its apps with Apple's Command Line Tools, or takes the
+# ones that .github/scripts/package built, when they are in the folder "apps" next to
+# this script. That is so for a release that Homebrew installs on Apple silicon.
 #
 # - Shortstack Daemon.app listens for the keys in ~/.config/shortstack/shortcuts. It runs
 #   in the background from login on, and needs no permission.
@@ -22,13 +23,19 @@ CONFIG="${HOME}/.config/shortstack/shortcuts"
 ICON="${BASE}/assets/Shortstack.icns"
 AGENT_LABEL=shortstack.daemon
 AGENT="${HOME}/Library/LaunchAgents/${AGENT_LABEL}.plist"
+# The apps of a release, if there are any
+PREBUILT="${BASE}/apps"
 # A folder for the build, made by main
 WORK=""
 
-# up_to_date NAME SOURCE: whether the installed app was built from this source
-# folder and has this icon
+# up_to_date NAME SOURCE: whether the installed app is the one of the release, or was
+# built from this source folder and has this icon
 up_to_date() {
   local app="${APPS}/$1.app"
+  if [[ -d "${PREBUILT}" ]]; then
+    [[ -d "${app}" && "$(code_hash "${app}")" == "$(code_hash "${PREBUILT}/$1.app")" ]]
+    return
+  fi
   diff -rq -x .DS_Store "$2" "${app}/Contents/Resources/src" >/dev/null 2>&1 &&
     cmp -s "${ICON}" "${app}/Contents/Resources/$(basename "${ICON}")" &&
     [[ "$(codesign -dv "${app}" 2>&1)" == *flags=*runtime* ]]
@@ -70,13 +77,21 @@ build() {
 # build_windows: builds Shortstack.app so that it only listens to the installed daemon,
 # whose code hash is in ${WORK}/daemon-hash. The hash goes into the program, because the
 # permission is for the program: nobody can change it and keep the permission.
+# Takes options for swiftc.
 build_windows() {
   build Shortstack shortstack.windows "${BASE}/src/windows" \
-    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __daemon -Xlinker "${WORK}/daemon-hash"
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __daemon -Xlinker "${WORK}/daemon-hash" "$@"
 }
 
 # code_hash APP: the hash that macOS knows this build by
 code_hash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+
+# take_prebuilt NAME: copies the app of the release to the work folder
+take_prebuilt() {
+  cp -R "${PREBUILT}/$1.app" "${WORK}/"
+  # Homebrew makes its files read-only
+  chmod -R u+w "${WORK}/$1.app"
+}
 
 # Puts the built app in place. Only now, so that a failed build leaves the old one.
 install_app() {
@@ -84,7 +99,7 @@ install_app() {
   mkdir -p "${APPS}"
   rm -rf "${APPS:?}/${name}.app"
   mv "${WORK}/${name}.app" "${APPS}/${name}.app"
-  echo "shortstack: built ${APPS}/${name}.app"
+  echo "shortstack: installed ${APPS}/${name}.app"
 }
 
 # Gives the program inside Shortstack Daemon.app the icon of the app. System Settings
@@ -166,7 +181,7 @@ main() {
     exit 1
   fi
   # Not "command -v swiftc": macOS has a placeholder of that name without them
-  if ! xcode-select -p >/dev/null 2>&1; then
+  if [[ ! -d "${PREBUILT}" ]] && ! xcode-select -p >/dev/null 2>&1; then
     echo "shortstack: needs the Command Line Tools. Install them with: xcode-select --install" >&2
     exit 1
   fi
@@ -187,7 +202,11 @@ main() {
     [[ "$(code_hash "${APPS}/Shortstack Daemon.app")" == "$(cat "${APPS}/Shortstack.app/Contents/Resources/daemon-hash" 2>/dev/null)" ]]; then
     echo "shortstack: Shortstack Daemon.app is up to date"
   else
-    build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon"
+    if [[ -d "${PREBUILT}" ]]; then
+      take_prebuilt "Shortstack Daemon"
+    else
+      build "Shortstack Daemon" shortstack.daemon "${BASE}/src/daemon"
+    fi
     daemon="${WORK}"
   fi
   # Stops here, with the mistakes, if the shortcuts file has any
@@ -202,7 +221,7 @@ main() {
     cmp -s "${WORK}/daemon-hash" "${APPS}/Shortstack.app/Contents/Resources/daemon-hash"; then
     echo "shortstack: Shortstack.app is up to date"
   else
-    build_windows
+    if [[ -d "${PREBUILT}" ]]; then take_prebuilt "Shortstack"; else build_windows; fi
     echo "shortstack: macOS will ask to allow Shortstack the first time it is used"
   fi
 

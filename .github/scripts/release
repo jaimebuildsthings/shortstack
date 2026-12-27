@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs on every push to main.
+# Runs as the last job of the test workflow, on a push to main once the tests have
+# passed, and releases the commit that was tested.
 #
 # 1. Reads which release the formula in the tap installs. The tap says what the
 #    last release was, not the tags of this repo: anyone who can push here can
@@ -9,16 +10,21 @@
 #    one before 1.0), "feat" the minor one, "fix" and "perf" the patch one.
 #    Other commit types alone do not make a release. Only subject lines count,
 #    which are what the lint check sees.
-# 3. Tags this commit, publishes the release and makes the formula in the tap
-#    install it. The formula is written from .github/formula/shortstack.rb as
-#    it is in the released commit, so its install steps fit the source.
+# 3. Tags this commit and publishes the release, with the apps for Apple silicon that
+#    the test job built from it (.github/scripts/package) attached.
+# 4. Downloads that file back from the release and makes the formula in the tap
+#    install it, with its sha256. The formula is written from
+#    .github/formula/shortstack.rb as it is in the released commit, so its install
+#    steps fit the file. It is pushed last, so that it only ever names a file that
+#    the release already has.
 #
 # It refuses to run for anything but main. When a run tagged a release and then
-# failed, running the workflow again finishes it.
+# failed, running the failed job again finishes it: it attaches the apps that the
+# release lacks, when the tag is on the commit that this run tested.
 #
 # Needs GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF, a gh that is signed in and
-# may write contents, and in TAP_DEPLOY_KEY the private half of a deploy key of
-# the tap.
+# may write contents, in TAP_DEPLOY_KEY the private half of a deploy key of the
+# tap, and in PACKAGE the file with the apps of GITHUB_SHA.
 
 set -euo pipefail
 
@@ -70,6 +76,30 @@ next_version() {
   echo "${major}.${minor}.${patch}"
 }
 
+# Reads a formula and prints the version and the commit it installs, as
+# "0.3.0 <sha>", or nothing when it names neither. Fails when it names only
+# one, or names them in a form this cannot read. A formula that installs
+# apps names them in a comment, "# release: v0.3.0 <sha>"; one that built
+# from source (up to v0.2) in the tag and revision of its url.
+installed_by() {
+  local text version revision release
+  text="$(cat)"
+  release="$(sed -nE 's/^# release: v([0-9]+\.[0-9]+\.[0-9]+) ([0-9a-f]{40})$/\1 \2/p' <<<"${text}" | head -n 1)"
+  if [[ -n "${release}" ]]; then
+    echo "${release}"
+    return
+  elif grep -q '^# release:' <<<"${text}"; then
+    return 1
+  fi
+  version="$(sed -nE 's/^ *tag: *"v([0-9]+\.[0-9]+\.[0-9]+)",?$/\1/p' <<<"${text}" | head -n 1)"
+  revision="$(sed -nE 's/^ *revision: *"([0-9a-f]{40})"$/\1/p' <<<"${text}" | head -n 1)"
+  if [[ -n "${version}" && -n "${revision}" ]]; then
+    echo "${version} ${revision}"
+  elif [[ -n "${version}${revision}" ]] || grep -qE '^ *(tag|revision):' <<<"${text}"; then
+    return 1
+  fi
+}
+
 # Loads the deploy key into an agent that lives as long as this script, and
 # then forgets it, so that the key is not written to the disk of the runner and
 # is not handed to the commands that run after this.
@@ -104,9 +134,29 @@ relation() { gh api "$1/compare/$2...$3" --jq .status; }
 
 template_at() { gh api "$1/contents/${TEMPLATE}?ref=$2" -H "Accept: application/vnd.github.raw"; }
 
+# Prints the sha256 of a file, on Linux or macOS.
+sha256_of() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  else
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  fi
+}
+
+# asset_name VERSION prints the name that the file with the apps has in a release.
+asset_name() { echo "shortstack-$1-aarch64-apple-darwin.tar.gz"; }
+
+# render_formula VERSION REVISION FILE reads the template and writes the formula of
+# that release, with the sha256 of the file with the apps.
+render_formula() {
+  sed -e "s/{{tag}}/v$1/g" -e "s/{{version}}/$1/g" -e "s/{{revision}}/$2/g" \
+    -e "s/{{sha256}}/$(sha256_of "$3")/g"
+}
+
 main() {
-  local api="repos/${GITHUB_REPOSITORY:?}" sha="${GITHUB_SHA:?}"
-  local dir formula current base status commits bump next released template
+  local api="repos/${GITHUB_REPOSITORY:?}" sha="${GITHUB_SHA:?}" package="${PACKAGE:?}"
+  local dir formula installed current="" base="" status commits bump next released template
+  local asset have published
 
   if [[ "${GITHUB_REF:-}" != refs/heads/main ]]; then
     echo "release: only main is released, not ${GITHUB_REF:-an unknown ref}" >&2
@@ -117,12 +167,11 @@ main() {
   dir="$(mktemp -d "${WORK}/tap.XXXXXX")"
   git clone --quiet --branch main "${TAP_REMOTE}" "${dir}"
   formula="${dir}/Formula/shortstack.rb"
-  current="$(sed -nE 's/^ *tag: *"v([0-9]+\.[0-9]+\.[0-9]+)",?$/\1/p' "${formula}" | head -n 1)"
-  base="$(sed -nE 's/^ *revision: *"([0-9a-f]{40})"$/\1/p' "${formula}" | head -n 1)"
-  if [[ -z "${current}" || -z "${base}" ]]; then
+  if ! installed="$(installed_by <"${formula}")" || [[ -z "${installed}" ]]; then
     echo "release: the formula in the tap names no version and commit to count from" >&2
     return 1
   fi
+  read -r current base <<<"${installed}"
   status="$(relation "${api}" "${base}" "${sha}")"
   if [[ "${status}" != ahead && "${status}" != identical ]]; then
     echo "release: the tap installs ${base}, which is not a commit of main (${status})" >&2
@@ -137,11 +186,17 @@ main() {
     return
   fi
   next="$(next_version "${current}" "${bump}")"
+  asset="$(asset_name "${next}")"
+  published="$(mktemp -d "${WORK}/assets.XXXXXX")"
+  # gh names a file in a release after the one it uploads
+  cp "${package}" "${published}/${asset}"
 
   released="$(tag_commit "${api}" "v${next}")"
   if [[ -z "${released}" ]]; then
+    # gh makes a draft, uploads the file to it, and only then publishes it, which
+    # makes the tag. When the upload fails, the draft stays: delete it.
     gh release create "v${next}" --repo "${GITHUB_REPOSITORY}" --target "${sha}" \
-      --title "v${next}" --generate-notes
+      --title "v${next}" --generate-notes "${published}/${asset}"
     echo "release: published v${next}"
     released="${sha}"
   else
@@ -155,10 +210,22 @@ main() {
       return 1
     fi
     echo "release: v${next} was tagged before; updating the tap for it"
+    have="$(gh release view "v${next}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+    if ! grep -qxF "${asset}" <<<"${have}"; then
+      # The apps of this run are of its own commit, so they only stand in for that one
+      if [[ "${released}" != "${sha}" ]]; then
+        echo "release: v${next} lacks ${asset}, and this run built ${sha}, not ${released}; attach it by hand" >&2
+        return 1
+      fi
+      gh release upload "v${next}" --repo "${GITHUB_REPOSITORY}" "${published}/${asset}"
+    fi
   fi
 
+  # The sha256 in the formula is that of the file that the release serves
+  gh release download "v${next}" --repo "${GITHUB_REPOSITORY}" --pattern "${asset}" \
+    --dir "${published}" --clobber
   template="$(template_at "${api}" "${released}")"
-  sed -e "s/{{tag}}/v${next}/" -e "s/{{revision}}/${released}/" <<<"${template}" >"${formula}"
+  render_formula "${next}" "${released}" "${published}/${asset}" <<<"${template}" >"${formula}"
   git -C "${dir}" -c user.name="github-actions[bot]" \
     -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
     commit --quiet -m "shortstack ${next}" Formula/shortstack.rb

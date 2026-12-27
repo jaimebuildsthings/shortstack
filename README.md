@@ -3,7 +3,7 @@
 <img src="assets/icon.png" width="128" alt="The shortstack icon: three cascaded windows">
 
 Keyboard shortcuts and window management for macOS, for people who want to read the code
-that controls their windows. It is about 1,000 lines of Swift, which you build yourself.
+that controls their windows. It is about 1,000 lines of Swift.
 
 With one key combination or mouse button, you can:
 
@@ -16,20 +16,14 @@ With one key combination or mouse button, you can:
 - Give a mouse button other keys in one app, such as those that switch tabs.
 - Choose a menu item, such as **Window > Zoom**.
 
-The install script compiles the source on your Mac with Apple's own tools, so what runs
-is what you can read in `src/`.
+You can [build it yourself](#build-it-yourself) with Apple's own tools, so that what runs is
+what you read in `src/`. Homebrew installs a build of the same source on Apple silicon.
 
 Tested on macOS 27.3 only.
 
 ## Install
 
-1. Install Apple's Command Line Tools, if you do not have them:
-
-   ```sh
-   xcode-select --install
-   ```
-
-2. Install the `shortstack` command with [Homebrew](https://brew.sh). If your version of
+1. Install the `shortstack` command with [Homebrew](https://brew.sh). If your version of
    Homebrew has no `brew trust` command, leave that line out:
 
    ```sh
@@ -38,7 +32,7 @@ Tested on macOS 27.3 only.
    brew install shortstack
    ```
 
-3. Build the apps, start them and apply the example shortcuts:
+2. Install the apps, start them and apply the example shortcuts:
 
    ```sh
    shortstack apply
@@ -47,17 +41,21 @@ Tested on macOS 27.3 only.
    macOS tells you that "Shortstack Daemon" can run in the background. That is the app
    that listens for your keys.
 
-4. Press Control-Option-S. Safari opens.
+3. Press Control-Option-S. Safari opens.
 
-5. Press Control-Option-C to cascade your windows. The first time, an alert asks you to
+4. Press Control-Option-C to cascade your windows. The first time, an alert asks you to
    [give Shortstack permission](docs/permission.md#give-the-permission).
 
-### Install from a clone
+On Apple silicon, `shortstack apply` installs apps that GitHub built from the tagged source.
+On Intel it builds them on your Mac, which needs the Command Line Tools.
 
-Without Homebrew, run the install script from a clone. `./install` does the same as
-`shortstack apply`, and `./uninstall` the same as `shortstack remove`:
+### Build it yourself
+
+To run only what you built, use a clone. This needs Apple's Command Line Tools. `./install`
+does the same as `shortstack apply`, and `./uninstall` the same as `shortstack remove`:
 
 ```sh
+xcode-select --install
 git clone https://github.com/jaimebuildsthings/shortstack.git
 cd shortstack
 ./install
